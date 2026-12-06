@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android Doorbell Audio Bridge</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body style="font-family:sans-serif; padding:16px; background:#0f172a; color:#f8fafc;">
+  <div id="status">Initializing doorbell receiver...</div>
+  <audio id="remoteAudio" autoplay playsinline></audio>
+
+  <script>
+    let peer = null;
+    let incomingCall = null;
+    let activeCall = null;
+    let localStream = null;
+
+    function updateStatus(msg) {
+      document.getElementById("status").textContent = msg;
+      if (window.AndroidBridge && window.AndroidBridge.onStatusChanged) {
+        window.AndroidBridge.onStatusChanged(msg);
+      }
+    }
+
+    // Called from Kotlin: webView.evaluateJavascript("initDoorbell('front-door')", null)
+    window.initDoorbell = function(doorId) {
+      if (peer) peer.destroy();
+      const peerId = "doorbell-" + doorId.trim();
+      peer = new Peer(peerId, { debug: 1 });
+
+      peer.on("open", (id) => {
+        updateStatus("Ready for calls (" + id + ")");
+      });
+
+      peer.on("call", (call) => {
+        incomingCall = call;
+        const visitorName = (call.metadata && call.metadata.visitorName) || "Visitor";
+        const reason = (call.metadata && call.metadata.reason) || "";
+        updateStatus("Incoming call from " + visitorName);
+
+        if (window.AndroidBridge && window.AndroidBridge.onIncomingCall) {
+          window.AndroidBridge.onIncomingCall(visitorName, reason);
+        }
+      });
+
+      peer.on("error", (err) => {
+        updateStatus("Peer error: " + err.type);
+      });
+    };
+
+    // Called from Kotlin when user taps "Answer"
+    window.answerCall = async function() {
+      if (!incomingCall) return;
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        incomingCall.answer(localStream);
+        activeCall = incomingCall;
+        incomingCall = null;
+
+        activeCall.on("stream", (remoteStream) => {
+          const audio = document.getElementById("remoteAudio");
+          audio.srcObject = remoteStream;
+          audio.play().catch(() => {});
+          updateStatus("Call connected");
+        });
+
+        activeCall.on("close", window.endCall);
+      } catch (err) {
+        updateStatus("Mic error: " + err.message);
+      }
+    };
+
+    // Called from Kotlin when user taps "Decline" or "End Call"
+    window.endCall = function() {
+      if (incomingCall) { incomingCall.close(); incomingCall = null; }
+      if (activeCall) { activeCall.close(); activeCall = null; }
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      updateStatus("Call ended. Listening...");
+    };
+  </script>
+</body>
+</html>

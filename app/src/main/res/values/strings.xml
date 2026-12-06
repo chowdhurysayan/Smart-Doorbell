@@ -1,0 +1,83 @@
+<resources>
+    <string name="app_name">QR Doorbell</string>
+
+    <!-- Auth Screen -->
+    <string name="auth_headline">Your Smart QR Doorbell</string>
+    <string name="auth_subtitle">Generate scannable entry codes, receive instant visitor messages, and answer live audio intercom calls.</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_sign_out">Sign out</string>
+    <string name="auth_feature_qr">Instant Printable Door QR Codes</string>
+    <string name="auth_feature_messages">Real-Time Visitor Chat &amp; Alerts</string>
+    <string name="auth_feature_calls">Live Two-Way Audio Intercom</string>
+
+    <!-- Navigation Tabs -->
+    <string name="tab_setup">Setup &amp; QR</string>
+    <string name="tab_messages">Messages</string>
+    <string name="tab_intercom">Intercom</string>
+
+    <!-- Setup & QR Tab -->
+    <string name="setup_title">Doorbell Station</string>
+    <string name="setup_subtitle">Configure your visitor web link and generate a scannable QR plaque.</string>
+    <string name="label_base_url">GitHub Pages Base URL</string>
+    <string name="placeholder_base_url">https://username.github.io/smart-doorbell/</string>
+    <string name="label_door_id">Door ID</string>
+    <string name="placeholder_door_id">front-door</string>
+    <string name="helper_door_id">Letters, numbers, dashes, or underscores (e.g. front-door)</string>
+    <string name="action_save_settings">Save Settings</string>
+    <string name="action_share_print_qr">Share / Print QR</string>
+    <string name="action_save_gallery">Save to Gallery</string>
+    <string name="action_share_qr_image">Share QR Image</string>
+    <string name="action_print_qr_sign">Print Doorbell Sign</string>
+    <string name="qr_scan_prompt">Scan to Ring Doorbell</string>
+    <string name="qr_encoded_url_label">Encoded Doorbell URL</string>
+    <string name="qr_peer_id_label">Intercom Peer ID</string>
+    <string name="qr_saved_to_gallery">QR sign saved to Gallery</string>
+    <string name="qr_save_failed">Could not save QR code to Gallery</string>
+    <string name="qr_share_chooser">Share Doorbell QR Code</string>
+    <string name="qr_settings_saved">Doorbell settings saved</string>
+    <string name="qr_invalid_url">Enter a valid http:// or https:// Base URL</string>
+    <string name="qr_invalid_door_id">Door ID may only contain letters, numbers, hyphens, and underscores</string>
+    <string name="door_status_connected">Door station active</string>
+    <string name="door_status_syncing">Syncing station…</string>
+
+    <!-- Messages & Alerts Tab -->
+    <string name="messages_title">Messages &amp; Alerts</string>
+    <string name="messages_empty_title">No visitor messages yet</string>
+    <string name="messages_empty_subtitle">When a visitor scans your QR code at %1$s, their messages and doorbell alerts will appear here in real time.</string>
+    <string name="reply_placeholder">Reply to visitor…</string>
+    <string name="action_send_reply">Send reply</string>
+    <string name="sender_owner_label">You (Resident)</string>
+    <string name="message_sent_confirmation">Reply sent</string>
+    <string name="message_send_failed">Failed to send reply</string>
+    <string name="delete_message_desc">Delete message</string>
+
+    <!-- Permissions -->
+    <string name="permission_banner_title">Enable Audio &amp; Alerts</string>
+    <string name="permission_banner_body">Grant microphone and notification permissions for live audio calls and instant visitor alerts.</string>
+    <string name="permission_grant_action">Grant</string>
+    <string name="permission_mic_granted">Mic Ready</string>
+    <string name="permission_mic_needed">Mic Needed</string>
+    <string name="permission_notif_granted">Alerts On</string>
+    <string name="permission_notif_needed">Alerts Off</string>
+
+    <!-- Live Audio Call & Intercom -->
+    <string name="incoming_call_label">Incoming Doorbell Call</string>
+    <string name="active_call_label">Live Audio Connected</string>
+    <string name="action_answer">Answer</string>
+    <string name="action_decline">Decline</string>
+    <string name="action_end_call">End Call</string>
+    <string name="action_mute">Mute</string>
+    <string name="action_unmute">Unmute</string>
+    <string name="intercom_title">Live Audio Intercom</string>
+    <string name="intercom_subtitle">PeerJS audio bridge listens on your Door ID for instant hands-free calls.</string>
+    <string name="intercom_recent_calls">Recent Doorbell Calls</string>
+    <string name="intercom_no_calls">No recent calls on this door</string>
+    <string name="intercom_reconnect">Reconnect Bridge</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_messages_name">Visitor Messages</string>
+    <string name="notif_channel_messages_desc">Instant sound alerts when a visitor sends a doorbell message.</string>
+    <string name="notif_channel_calls_name">Doorbell Calls</string>
+    <string name="notif_channel_calls_desc">High-priority chime alerts when a visitor rings for a live audio call.</string>
+</resources>

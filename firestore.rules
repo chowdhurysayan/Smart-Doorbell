@@ -1,0 +1,157 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidReason(reason) {
+      return reason is string && reason in ['Delivery', 'Guest', 'Service', 'Other'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function ownsDoor(doorId) {
+      return exists(/databases/$(database)/documents/doors/$(doorId)) &&
+             get(/databases/$(database)/documents/doors/$(doorId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidDoor(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.doorId is string && data.doorId.size() >= 1 && data.doorId.size() <= 64 && data.doorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+             (!('baseUrl' in data) || data.baseUrl == null || (data.baseUrl is string && data.baseUrl.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDoorMessage(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 80 &&
+             isValidReason(data.reason) &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+             data.sender is string && data.sender in ['visitor', 'owner'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDoorCall(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 80 &&
+             isValidReason(data.reason) &&
+             data.status is string && data.status in ['ringing', 'answered', 'declined', 'ended'] &&
+             (!('peerId' in data) || data.peerId == null || (data.peerId is string && data.peerId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES: DOORS ---
+    match /doors/{doorId} {
+      allow get: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(doorId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().doorId == doorId &&
+                       incoming().keys().hasAll(['ownerId', 'doorId', 'label', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'doorId', 'label', 'baseUrl', 'createdAt', 'updatedAt']) &&
+                       isValidDoor(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(doorId) &&
+                       isValidDoor(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().doorId == existing().doorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['label', 'baseUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+
+      // --- SUBCOLLECTION RULES: MESSAGES ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(doorId) && isValidId(messageId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(doorId) &&
+                         isValidId(messageId) &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().keys().hasAll(['ownerId', 'visitorName', 'reason', 'message', 'sender', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'visitorName', 'reason', 'message', 'sender', 'createdAt']) &&
+                         isValidDoorMessage(incoming()) &&
+                         ownsDoor(doorId);
+
+        // Messages are append-only immutable conversation logs
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(doorId) && isValidId(messageId) && existing().ownerId == request.auth.uid;
+      }
+
+      // --- SUBCOLLECTION RULES: CALLS ---
+      match /calls/{callId} {
+        allow get: if isSignedIn() && isValidId(doorId) && isValidId(callId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(doorId) &&
+                         isValidId(callId) &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().keys().hasAll(['ownerId', 'visitorName', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'visitorName', 'reason', 'status', 'peerId', 'createdAt', 'updatedAt']) &&
+                         incoming().status == 'ringing' &&
+                         isValidDoorCall(incoming()) &&
+                         ownsDoor(doorId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(doorId) &&
+                         isValidId(callId) &&
+                         isValidDoorCall(incoming()) &&
+                         existing().ownerId == request.auth.uid &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().visitorName == existing().visitorName &&
+                         incoming().reason == existing().reason &&
+                         incoming().createdAt == existing().createdAt &&
+                         !(existing().status in ['declined', 'ended']) &&
+                         (
+                           // Action: Answer ringing call
+                           (existing().status == 'ringing' &&
+                            incoming().status == 'answered' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                           // Action: Decline ringing call
+                           (existing().status == 'ringing' &&
+                            incoming().status == 'declined' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                           // Action: End ringing or active call
+                           (existing().status in ['ringing', 'answered'] &&
+                            incoming().status == 'ended' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(doorId) && isValidId(callId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

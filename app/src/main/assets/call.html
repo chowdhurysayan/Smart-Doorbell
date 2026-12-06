@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>QR Doorbell Audio Bridge</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f1f5f9;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .card {
+      background: #1b273f;
+      border: 1px solid #2d3e5e;
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #115e59;
+      color: #99f6e4;
+    }
+    .badge.ringing { background: #78350f; color: #fde68a; }
+    .badge.connected { background: #14532d; color: #bbf7d0; }
+    .badge.error { background: #7f1d1d; color: #fecaca; }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .peer-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #94a3b8;
+      word-break: break-all;
+    }
+    .log {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.4;
+    }
+    audio {
+      width: 100%;
+      margin-top: 12px;
+      display: none;
+    }
+  </style>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <div class="card">
+    <div class="row">
+      <div id="statusBadge" class="badge">
+        <span class="dot"></span>
+        <span id="statusLabel">Initializing…</span>
+      </div>
+    </div>
+    <div id="peerIdText" class="peer-id">Peer ID: —</div>
+    <div id="detailText" class="log">Preparing WebRTC audio bridge…</div>
+    <audio id="remoteAudio" autoplay playsinline></audio>
+  </div>
+
+  <script>
+    (function () {
+      let peer = null;
+      let currentPeerId = "";
+      let pendingCall = null;
+      let activeCall = null;
+      let localStream = null;
+      let autoAnswerRequested = false;
+      let isMuted = false;
+
+      const statusBadge = document.getElementById("statusBadge");
+      const statusLabel = document.getElementById("statusLabel");
+      const peerIdText = document.getElementById("peerIdText");
+      const detailText = document.getElementById("detailText");
+      const remoteAudio = document.getElementById("remoteAudio");
+
+      function sanitizeDoorId(raw) {
+        if (typeof raw !== "string") return "front-door";
+        const cleaned = raw.trim().replace(/[^a-zA-Z0-9_\-]/g, "");
+        return cleaned.length > 0 ? cleaned.slice(0, 64) : "front-door";
+      }
+
+      function notifyAndroid(status, detail) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.onPeerStatus === "function") {
+          try {
+            window.AndroidBridge.onPeerStatus(String(status), String(detail || ""));
+          } catch (e) {
+            console.warn("AndroidBridge.onPeerStatus failed", e);
+          }
+        }
+      }
+
+      function setStatus(status, label, detail) {
+        statusBadge.className = "badge" + (
+          status === "ringing" ? " ringing" :
+          status === "connected" ? " connected" :
+          status === "error" ? " error" : ""
+        );
+        statusLabel.textContent = label;
+        detailText.textContent = detail;
+        notifyAndroid(status, detail);
+      }
+
+      function stopLocalMedia() {
+        if (localStream) {
+          localStream.getTracks().forEach(function (track) {
+            try { track.stop(); } catch (_) {}
+          });
+          localStream = null;
+        }
+        remoteAudio.srcObject = null;
+      }
+
+      function attachCallListeners(call) {
+        call.on("stream", function (remoteStream) {
+          remoteAudio.srcObject = remoteStream;
+          const playPromise = remoteAudio.play();
+          if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch(function () {});
+          }
+          setStatus("connected", "Live Audio Connected", "Two-way audio active with " + (call.peer || "visitor"));
+        });
+
+        call.on("close", function () {
+          if (activeCall === call) activeCall = null;
+          if (pendingCall === call) pendingCall = null;
+          autoAnswerRequested = false;
+          stopLocalMedia();
+          setStatus("ready", "Intercom Ready", "Call ended. Listening on " + currentPeerId);
+        });
+
+        call.on("error", function (err) {
+          if (activeCall === call) activeCall = null;
+          if (pendingCall === call) pendingCall = null;
+          autoAnswerRequested = false;
+          stopLocalMedia();
+          setStatus("error", "Call Error", (err && err.message) ? err.message : "Audio connection error");
+        });
+      }
+
+      async function answerCallObject(call) {
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setStatus("error", "Mic Unavailable", "WebRTC microphone access is not available in this WebView.");
+            return;
+          }
+          localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          localStream.getAudioTracks().forEach(function (t) { t.enabled = !isMuted; });
+          activeCall = call;
+          pendingCall = null;
+          autoAnswerRequested = false;
+          attachCallListeners(call);
+          call.answer(localStream);
+          setStatus("connected", "Connecting Audio…", "Answering call from " + (call.peer || "visitor"));
+        } catch (err) {
+          autoAnswerRequested = false;
+          stopLocalMedia();
+          setStatus("error", "Mic Permission Needed", (err && err.message) ? err.message : "Could not access microphone");
+        }
+      }
+
+      window.connectDoorbellPeer = function (rawDoorId) {
+        const safeDoorId = sanitizeDoorId(rawDoorId);
+        const targetPeerId = "doorbell-" + safeDoorId;
+
+        if (peer && !peer.destroyed && currentPeerId === targetPeerId && peer.open) {
+          setStatus("ready", "Intercom Ready", "Listening for visitor calls on " + currentPeerId);
+          return;
+        }
+
+        if (peer) {
+          try { peer.destroy(); } catch (_) {}
+          peer = null;
+        }
+        stopLocalMedia();
+        pendingCall = null;
+        activeCall = null;
+        autoAnswerRequested = false;
+        currentPeerId = targetPeerId;
+        peerIdText.textContent = "Peer ID: " + currentPeerId;
+
+        if (typeof Peer === "undefined") {
+          setStatus("error", "PeerJS Offline", "Could not load PeerJS SDK. Check internet connection.");
+          return;
+        }
+
+        setStatus("connecting", "Connecting…", "Registering Peer ID " + currentPeerId);
+
+        peer = new Peer(currentPeerId, {
+          debug: 1,
+          config: {
+            iceServers: [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:stun1.l.google.com:19302" }
+            ]
+          }
+        });
+
+        peer.on("open", function (id) {
+          currentPeerId = id;
+          peerIdText.textContent = "Peer ID: " + id;
+          setStatus("ready", "Intercom Ready", "Listening for visitor calls on " + id);
+        });
+
+        peer.on("call", function (call) {
+          pendingCall = call;
+          if (window.AndroidBridge && typeof window.AndroidBridge.onIncomingPeerCall === "function") {
+            try { window.AndroidBridge.onIncomingPeerCall(String(call.peer || "visitor")); } catch (_) {}
+          }
+          if (autoAnswerRequested) {
+            answerCallObject(call);
+          } else {
+            setStatus("ringing", "Incoming Audio Call", "Visitor stream waiting from " + (call.peer || "visitor"));
+          }
+        });
+
+        peer.on("disconnected", function () {
+          setStatus("connecting", "Reconnecting…", "Signaling connection interrupted; attempting reconnect.");
+          try {
+            if (peer && !peer.destroyed) peer.reconnect();
+          } catch (_) {}
+        });
+
+        peer.on("error", function (err) {
+          const msg = (err && err.type) ? (err.type + ": " + (err.message || "")) : "PeerJS connection error";
+          setStatus("error", "Bridge Warning", msg);
+        });
+      };
+
+      window.answerIncomingCall = function () {
+        if (pendingCall) {
+          answerCallObject(pendingCall);
+        } else if (activeCall) {
+          setStatus("connected", "Live Audio Connected", "Call is already active.");
+        } else {
+          autoAnswerRequested = true;
+          setStatus("connecting", "Awaiting Visitor Audio…", "Answered — waiting for visitor WebRTC stream on " + currentPeerId);
+        }
+      };
+
+      window.declineIncomingCall = function () {
+        autoAnswerRequested = false;
+        if (pendingCall) {
+          try { pendingCall.close(); } catch (_) {}
+          pendingCall = null;
+        }
+        if (activeCall) {
+          try { activeCall.close(); } catch (_) {}
+          activeCall = null;
+        }
+        stopLocalMedia();
+        setStatus("ready", "Intercom Ready", "Call declined. Listening on " + currentPeerId);
+      };
+
+      window.hangUpCall = function () {
+        window.declineIncomingCall();
+      };
+
+      window.setMuted = function (muted) {
+        isMuted = Boolean(muted);
+        if (localStream) {
+          localStream.getAudioTracks().forEach(function (t) {
+            t.enabled = !isMuted;
+          });
+        }
+      };
+
+      // Auto-initialize from query parameter if supplied: file:///android_asset/call.html?doorId=front-door
+      const params = new URLSearchParams(window.location.search);
+      const initialDoor = params.get("doorId");
+      if (initialDoor) {
+        window.connectDoorbellPeer(initialDoor);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "Door": {
+      "title": "Door",
+      "description": "A resident-owned smart QR doorbell station.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the resident who owns this door."
+        },
+        "doorId": {
+          "type": "string",
+          "description": "Unique identifier of the door matching the document ID."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-friendly label for the door station."
+        },
+        "baseUrl": {
+          "type": "string",
+          "description": "Optional GitHub Pages Base URL configured for this door's QR code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when the door was registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when the door was last updated."
+        }
+      },
+      "required": ["ownerId", "doorId", "label", "createdAt", "updatedAt"]
+    },
+    "DoorMessage": {
+      "title": "DoorMessage",
+      "description": "A visitor doorbell message or resident reply under a door.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Denormalized Firebase Auth UID of the door owner for zero-lookup list rules."
+        },
+        "visitorName": {
+          "type": "string",
+          "description": "Display name of the visitor or resident sender."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["Delivery", "Guest", "Service", "Other"],
+          "description": "Visit category selected by the visitor or resident."
+        },
+        "message": {
+          "type": "string",
+          "description": "Body text of the doorbell message or reply."
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["visitor", "owner"],
+          "description": "Identifies whether the message came from a visitor or the resident owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when the message was created."
+        }
+      },
+      "required": ["ownerId", "visitorName", "reason", "message", "sender", "createdAt"]
+    },
+    "DoorCall": {
+      "title": "DoorCall",
+      "description": "A real-time incoming audio call signaling record for a door.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Denormalized Firebase Auth UID of the door owner for zero-lookup list rules."
+        },
+        "visitorName": {
+          "type": "string",
+          "description": "Display name of the calling visitor."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["Delivery", "Guest", "Service", "Other"],
+          "description": "Visit category for the incoming call."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ringing", "answered", "declined", "ended"],
+          "description": "Lifecycle status of the audio call."
+        },
+        "peerId": {
+          "type": "string",
+          "description": "Optional PeerJS caller ID for WebRTC audio signaling."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when the call started ringing."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when the call status last changed."
+        }
+      },
+      "required": ["ownerId", "visitorName", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/doors/{doorId}": {
+      "schema": { "$ref": "#/entities/Door" },
+      "description": "Resident-owned smart QR doorbell stations."
+    },
+    "/doors/{doorId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DoorMessage" },
+      "description": "Real-time doorbell visitor messages and resident replies ordered by createdAt."
+    },
+    "/doors/{doorId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/DoorCall" },
+      "description": "Real-time incoming doorbell audio call signaling records."
+    }
+  }
+}

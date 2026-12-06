@@ -1,0 +1,6 @@
+{
+  "name": "QR Doorbell",
+  "description": "Smart QR Doorbell app with QR code generation, real-time Cloud Firestore visitor messaging, local alert notifications, and live PeerJS audio call handling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

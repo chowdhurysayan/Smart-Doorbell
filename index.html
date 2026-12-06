@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Smart Doorbell — Contact Resident</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --call: #16a34a;
+      --call-hover: #15803d;
+      --danger: #dc2626;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 20px 14px 40px;
+    }
+    .container {
+      width: 100%;
+      max-width: 440px;
+    }
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      padding: 22px 18px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+      margin-bottom: 16px;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 18px;
+    }
+    .door-badge {
+      display: inline-block;
+      background: #eff6ff;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+    .subtitle { font-size: 14px; color: var(--muted); }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin: 14px 0 6px;
+      color: #334155;
+    }
+    input, textarea {
+      width: 100%;
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 15px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, textarea:focus { border-color: var(--primary); }
+    textarea { resize: vertical; min-height: 86px; }
+    .chips {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .chip {
+      border: 1.5px solid var(--border);
+      background: #fff;
+      border-radius: 12px;
+      padding: 10px 8px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s;
+    }
+    .chip.active {
+      border-color: var(--primary);
+      background: #eff6ff;
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 18px;
+    }
+    button.btn {
+      border: none;
+      border-radius: 12px;
+      padding: 14px 12px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-msg { background: var(--primary); }
+    .btn-msg:hover { background: var(--primary-hover); }
+    .btn-call { background: var(--call); }
+    .btn-call:hover { background: var(--call-hover); }
+    .btn-end { background: var(--danger); width: 100%; margin-top: 12px; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      display: none;
+    }
+    .status.info { display: block; background: #eff6ff; color: #1e40af; }
+    .status.ok { display: block; background: #f0fdf4; color: #166534; }
+    .status.err { display: block; background: #fef2f2; color: #991b1b; }
+    .call-panel { display: none; text-align: center; }
+    .call-panel.active { display: block; }
+    audio, video {
+      width: 100%;
+      border-radius: 12px;
+      background: #0f172a;
+      margin-top: 10px;
+    }
+    .messages-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .msg-bubble {
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .msg-visitor { background: #eff6ff; align-self: flex-end; max-width: 85%; }
+    .msg-owner { background: #f1f5f9; align-self: flex-start; max-width: 85%; }
+    .msg-meta { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="header">
+        <span class="door-badge" id="doorBadge">Door: Loading...</span>
+        <h1>You're at the Door</h1>
+        <p class="subtitle">Send a quick note or call the resident directly.</p>
+      </div>
+
+      <label for="visitorName">Your Name</label>
+      <input id="visitorName" type="text" placeholder="e.g., Alex (Amazon Delivery)" />
+
+      <label>Reason for Visit</label>
+      <div class="chips" id="reasonChips">
+        <button type="button" class="chip active" data-reason="Delivery">📦 Delivery</button>
+        <button type="button" class="chip" data-reason="Guest">👋 Guest</button>
+        <button type="button" class="chip" data-reason="Maintenance">🔧 Service</button>
+        <button type="button" class="chip" data-reason="Other">💬 Other</button>
+      </div>
+
+      <label for="messageInput">Message</label>
+      <textarea id="messageInput" placeholder="e.g., I have a package at the gate..."></textarea>
+
+      <div class="actions">
+        <button type="button" class="btn btn-msg" id="sendMsgBtn">Send Text</button>
+        <button type="button" class="btn btn-call" id="callBtn">Audio Call</button>
+      </div>
+
+      <div class="status" id="statusBox"></div>
+    </div>
+
+    <!-- Live Audio Call Panel -->
+    <div class="card call-panel" id="callPanel">
+      <h2 style="font-size:17px; margin-bottom:6px;">Doorbell Call</h2>
+      <p class="subtitle" id="callStateText">Connecting to resident's phone...</p>
+      <audio id="remoteAudio" autoplay playsinline></audio>
+      <button type="button" class="btn btn-end" id="endCallBtn">End Call</button>
+    </div>
+
+    <!-- Live Chat Thread -->
+    <div class="card" id="chatCard" style="display:none;">
+      <h2 style="font-size:16px;">Messages</h2>
+      <div class="messages-list" id="messagesList"></div>
+    </div>
+  </div>
+
+  <!-- PeerJS for WebRTC Audio Calling -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <!-- Firebase Modular SDK (v10) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getFirestore, collection, addDoc, serverTimestamp,
+      query, orderBy, limit, onSnapshot
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    // =========================================================================
+    // STEP 1: REPLACE THIS WITH YOUR FIREBASE WEB APP CONFIG
+    // (From Firebase Console -> Project Settings -> Your Apps -> Web App)
+    // =========================================================================
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyA6GNSDRiuPuEL1LF5F9nGREuGAGXeRRc0",
+      authDomain: "gen-lang-client-0220912373.firebaseapp.com",
+      projectId: "gen-lang-client-0220912373",
+      storageBucket: "gen-lang-client-0220912373.firebasestorage.app",
+      messagingSenderId: "683598696150",
+      appId: "1:683598696150:web:78edb6a551bec5d2394377"
+    };
+
+    // Read ?door=... from the QR code URL
+    const params = new URLSearchParams(window.location.search);
+    const doorId = (params.get("door") || "front-door").trim();
+    document.getElementById("doorBadge").textContent = `Door ID: ${doorId}`;
+
+    // Initialize Firebase
+    const app = initializeApp(FIREBASE_CONFIG);
+    const db = getFirestore(app);
+
+    // UI Elements
+    let selectedReason = "Delivery";
+    const statusBox = document.getElementById("statusBox");
+    const sendMsgBtn = document.getElementById("sendMsgBtn");
+    const callBtn = document.getElementById("callBtn");
+    const endCallBtn = document.getElementById("endCallBtn");
+    const callPanel = document.getElementById("callPanel");
+    const callStateText = document.getElementById("callStateText");
+    const remoteAudio = document.getElementById("remoteAudio");
+    const chatCard = document.getElementById("chatCard");
+    const messagesList = document.getElementById("messagesList");
+
+    function showStatus(text, type = "info") {
+      statusBox.textContent = text;
+      statusBox.className = `status ${type}`;
+    }
+
+    // Reason chip selection
+    document.querySelectorAll(".chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        selectedReason = chip.dataset.reason;
+      });
+    });
+
+    // Listen for live messages on this door (last 10)
+    const msgsRef = collection(db, "doors", doorId, "messages");
+    onSnapshot(query(msgsRef, orderBy("createdAt", "asc"), limit(15)), (snapshot) => {
+      if (snapshot.empty) return;
+      chatCard.style.display = "block";
+      messagesList.innerHTML = "";
+      snapshot.forEach((doc) => {
+        const data = doc.data();
+        const div = document.createElement("div");
+        const isOwner = data.sender === "owner";
+        div.className = `msg-bubble ${isOwner ? "msg-owner" : "msg-visitor"}`;
+        div.innerHTML = `
+          <div class="msg-meta">${isOwner ? "Resident" : (data.visitorName || "Visitor")} • ${data.reason || ""}</div>
+          <div>${escapeHtml(data.text || "")}</div>
+        `;
+        messagesList.appendChild(div);
+      });
+      messagesList.scrollTop = messagesList.scrollHeight;
+    });
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+
+    // Send Text Message
+    sendMsgBtn.addEventListener("click", async () => {
+      const visitorName = document.getElementById("visitorName").value.trim() || "Visitor";
+      const text = document.getElementById("messageInput").value.trim();
+      if (!text) {
+        showStatus("Please type a short message first.", "err");
+        return;
+      }
+      sendMsgBtn.disabled = true;
+      try {
+        await addDoc(msgsRef, {
+          visitorName,
+          reason: selectedReason,
+          text,
+          sender: "visitor",
+          createdAt: serverTimestamp()
+        });
+        document.getElementById("messageInput").value = "";
+        showStatus("Message sent! The resident has been notified.", "ok");
+      } catch (err) {
+        console.error(err);
+        showStatus("Could not send message. Check Firebase config & rules.", "err");
+      } finally {
+        sendMsgBtn.disabled = false;
+      }
+    });
+
+    // WebRTC Audio Call via PeerJS
+    let activePeer = null;
+    let activeCall = null;
+    let localStream = null;
+
+    callBtn.addEventListener("click", async () => {
+      const visitorName = document.getElementById("visitorName").value.trim() || "Visitor";
+      callPanel.classList.add("active");
+      callStateText.textContent = "Requesting microphone access...";
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (err) {
+        callStateText.textContent = "Microphone permission is required to call.";
+        return;
+      }
+
+      // 1. Log call request in Firestore so the Android app rings immediately
+      try {
+        await addDoc(collection(db, "doors", doorId, "calls"), {
+          visitorName,
+          reason: selectedReason,
+          status: "ringing",
+          createdAt: serverTimestamp()
+        });
+      } catch (err) {
+        console.error("Firestore call signal error:", err);
+      }
+
+      // 2. Connect via PeerJS to the resident's Android app Peer ID: "doorbell-" + doorId
+      const targetPeerId = `doorbell-${doorId}`;
+      callStateText.textContent = "Ringing resident's phone...";
+      activePeer = new Peer();
+
+      activePeer.on("open", () => {
+        activeCall = activePeer.call(targetPeerId, localStream, {
+          metadata: { visitorName, reason: selectedReason }
+        });
+
+        activeCall.on("stream", (stream) => {
+          remoteAudio.srcObject = stream;
+          callStateText.textContent = "Connected! Speaking with resident.";
+        });
+
+        activeCall.on("close", cleanupCall);
+        activeCall.on("error", () => {
+          callStateText.textContent = "Call ended or resident unavailable.";
+        });
+      });
+
+      activePeer.on("error", (err) => {
+        console.error(err);
+        callStateText.textContent = "Resident's app may be offline. Try sending a text!";
+      });
+    });
+
+    endCallBtn.addEventListener("click", cleanupCall);
+
+    function cleanupCall() {
+      if (activeCall) { activeCall.close(); activeCall = null; }
+      if (activePeer) { activePeer.destroy(); activePeer = null; }
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      callPanel.classList.remove("active");
+    }
+  </script>
+</body>
+</html>

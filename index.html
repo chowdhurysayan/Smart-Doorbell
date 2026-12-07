@@ -53,16 +53,20 @@
     .btn-send { background: #14b8a6; color: #042f2e; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     .status { font-size: 13px; color: #5eead4; min-height: 18px; }
-    .messages { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
+    .messages { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
     .msg {
-      padding: 10px 12px;
-      border-radius: 12px;
+      padding: 8px 11px;
+      border-radius: 14px;
       font-size: 14px;
-      max-width: 88%;
+      max-width: 82%;
+      min-width: 100px;
+      line-height: 1.35;
     }
-    .msg.visitor { background: #334155; align-self: flex-end; }
-    .msg.owner { background: #0f766e; align-self: flex-start; }
-    .meta { font-size: 11px; color: #cbd5e1; margin-bottom: 4px; }
+    .msg.visitor { background: #334155; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .msg.owner { background: #0f766e; align-self: flex-start; border-bottom-left-radius: 4px; }
+    .meta { font-size: 11px; color: #cbd5e1; margin-bottom: 2px; font-weight: 600; }
+    .time { font-size: 10px; color: #94a3b8; margin-top: 3px; text-align: right; }
+    .msg.owner .time { color: #ccfbf1; opacity: 0.85; }
     audio { display: none; }
   </style>
 </head>
@@ -159,20 +163,53 @@
       return String(str).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
     }
 
-    // Real-time two-way messages listener (shows both visitor messages and resident replies)
-    const messagesQuery = query(collection(db, "doors", doorId, "messages"), orderBy("createdAt", "asc"));
-    onSnapshot(messagesQuery, (snap) => {
+    function extractMillis(val) {
+      if (!val) return null;
+      if (typeof val.toMillis === "function") return val.toMillis();
+      if (typeof val.seconds === "number") return val.seconds * 1000 + Math.floor((val.nanoseconds || 0) / 1e6);
+      if (typeof val === "number") return val < 1e10 ? val * 1000 : val;
+      if (typeof val === "string") {
+        const parsed = Date.parse(val);
+        return Number.isNaN(parsed) ? null : parsed;
+      }
+      return null;
+    }
+
+    function formatTime(ms) {
+      const date = new Date(ms || Date.now());
+      const now = new Date();
+      const sameDay = date.toDateString() === now.toDateString();
+      return sameDay
+        ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+        : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    }
+
+    // Real-time two-way messages listener sorted chronologically with visible timestamps
+    onSnapshot(collection(db, "doors", doorId, "messages"), (snap) => {
       if (snap.empty) {
         messagesList.innerHTML = '<div class="sub">No messages yet.</div>';
         return;
       }
-      messagesList.innerHTML = snap.docs.map((d) => {
+      const items = snap.docs.map((d) => {
         const m = d.data();
+        const ms = extractMillis(m.createdAt || m.timestamp);
+        const pending = d.metadata && d.metadata.hasPendingWrites && ms === null;
+        return { id: d.id, data: m, ms, pending };
+      });
+      const maxConfirmed = items.reduce((acc, it) => (!it.pending && it.ms && it.ms > acc ? it.ms : acc), 0);
+      items.sort((a, b) => {
+        const ta = a.pending ? Math.max(Date.now(), maxConfirmed + 1) : (a.ms ?? 0);
+        const tb = b.pending ? Math.max(Date.now(), maxConfirmed + 1) : (b.ms ?? 0);
+        return ta !== tb ? ta - tb : a.id.localeCompare(b.id);
+      });
+
+      messagesList.innerHTML = items.map(({ data: m, ms }) => {
         const isOwner = String(m.sender || "").toLowerCase() === "owner";
         const who = isOwner ? "Resident (Owner)" : (m.visitorName || "Visitor") + " • " + (m.reason || "Other");
         return '<div class="msg ' + (isOwner ? "owner" : "visitor") + '">' +
           '<div class="meta">' + escapeHtml(who) + '</div>' +
-          '<div>' + escapeHtml(m.text || m.message || "") + '</div></div>';
+          '<div>' + escapeHtml(m.text || m.message || "") + '</div>' +
+          '<div class="time">' + escapeHtml(formatTime(ms)) + '</div></div>';
       }).join("");
       messagesList.scrollTop = messagesList.scrollHeight;
     }, (err) => {

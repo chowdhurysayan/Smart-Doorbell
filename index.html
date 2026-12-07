@@ -2,407 +2,347 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Smart Doorbell — Contact Resident</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart QR Doorbell</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
-    :root {
-      --bg: #f4f6fb;
-      --card: #ffffff;
-      --primary: #2563eb;
-      --primary-hover: #1d4ed8;
-      --call: #16a34a;
-      --call-hover: #15803d;
-      --danger: #dc2626;
-      --text: #0f172a;
-      --muted: #64748b;
-      --border: #e2e8f0;
-      --radius: 16px;
-    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      background: #0f172a;
+      color: #f8fafc;
       min-height: 100vh;
+      padding: 20px 16px 40px;
       display: flex;
       justify-content: center;
-      padding: 20px 14px 40px;
     }
-    .container { width: 100%; max-width: 440px; }
+    .wrap { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: 16px; }
     .card {
-      background: var(--card);
-      border-radius: var(--radius);
-      padding: 22px 18px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-      margin-bottom: 16px;
-    }
-    .header { text-align: center; margin-bottom: 18px; }
-    .door-badge {
-      display: inline-block;
-      background: #eff6ff;
-      color: var(--primary);
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 8px;
-    }
-    h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
-    .subtitle { font-size: 14px; color: var(--muted); }
-    label {
-      display: block;
-      font-size: 13px;
-      font-weight: 600;
-      margin: 14px 0 6px;
-      color: #334155;
-    }
-    input, textarea {
-      width: 100%;
-      border: 1.5px solid var(--border);
-      border-radius: 12px;
-      padding: 12px 14px;
-      font-size: 15px;
-      font-family: inherit;
-      outline: none;
-      transition: border-color 0.15s;
-    }
-    input:focus, textarea:focus { border-color: var(--primary); }
-    textarea { resize: vertical; min-height: 86px; }
-    .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .chip {
-      border: 1.5px solid var(--border);
-      background: #fff;
-      border-radius: 12px;
-      padding: 10px 8px;
-      font-size: 14px;
-      font-weight: 500;
-      cursor: pointer;
-      text-align: center;
-      transition: all 0.15s;
-    }
-    .chip.active {
-      border-color: var(--primary);
-      background: #eff6ff;
-      color: var(--primary);
-      font-weight: 600;
-    }
-    .actions {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 18px;
-    }
-    button.btn {
-      border: none;
-      border-radius: 12px;
-      padding: 14px 12px;
-      font-size: 15px;
-      font-weight: 600;
-      color: #fff;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-    }
-    .btn-msg { background: var(--primary); }
-    .btn-msg:hover { background: var(--primary-hover); }
-    .btn-call { background: var(--call); }
-    .btn-call:hover { background: var(--call-hover); }
-    .btn-end { background: var(--danger); width: 100%; margin-top: 12px; }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .status {
-      margin-top: 14px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      font-size: 13px;
-      display: none;
-      word-break: break-word;
-    }
-    .status.info { display: block; background: #eff6ff; color: #1e40af; }
-    .status.ok { display: block; background: #f0fdf4; color: #166534; }
-    .status.err { display: block; background: #fef2f2; color: #991b1b; }
-    .call-panel { display: none; text-align: center; }
-    .call-panel.active { display: block; }
-    audio { width: 100%; margin-top: 10px; }
-    .messages-list {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 18px;
+      padding: 18px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      margin-top: 10px;
-      max-height: 240px;
-      overflow-y: auto;
+      gap: 12px;
     }
-    .msg-bubble {
+    h1 { font-size: 22px; }
+    .sub { color: #94a3b8; font-size: 13px; }
+    label { font-size: 13px; color: #cbd5e1; display: block; margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 15px;
+    }
+    .row { display: flex; gap: 10px; }
+    button {
+      flex: 1;
+      border: none;
+      border-radius: 12px;
+      padding: 13px 14px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-call { background: #10b981; color: #052e16; }
+    .btn-end { background: #ef4444; color: #ffffff; display: none; }
+    .btn-send { background: #14b8a6; color: #042f2e; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status { font-size: 13px; color: #5eead4; min-height: 18px; }
+    .messages { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
+    .msg {
       padding: 10px 12px;
       border-radius: 12px;
       font-size: 14px;
-      line-height: 1.4;
+      max-width: 88%;
     }
-    .msg-visitor { background: #eff6ff; align-self: flex-end; max-width: 85%; }
-    .msg-owner { background: #f1f5f9; align-self: flex-start; max-width: 85%; }
-    .msg-meta { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+    .msg.visitor { background: #334155; align-self: flex-end; }
+    .msg.owner { background: #0f766e; align-self: flex-start; }
+    .meta { font-size: 11px; color: #cbd5e1; margin-bottom: 4px; }
+    audio { display: none; }
   </style>
 </head>
 <body>
-  <div class="container">
+  <div class="wrap">
     <div class="card">
-      <div class="header">
-        <span class="door-badge" id="doorBadge">Door: Loading...</span>
-        <h1>You're at the Door</h1>
-        <p class="subtitle">Send a quick note or call the resident directly.</p>
+      <h1>Smart QR Doorbell</h1>
+      <div id="doorLabel" class="sub">Door: frontdoor</div>
+
+      <div>
+        <label for="visitorName">Your Name</label>
+        <input id="visitorName" type="text" placeholder="e.g. Alex" maxlength="80" />
       </div>
 
-      <label for="visitorName">Your Name</label>
-      <input id="visitorName" type="text" placeholder="e.g., Alex (Amazon Delivery)" />
-
-      <label>Reason for Visit</label>
-      <div class="chips" id="reasonChips">
-        <button type="button" class="chip active" data-reason="Delivery">📦 Delivery</button>
-        <button type="button" class="chip" data-reason="Guest">👋 Guest</button>
-        <button type="button" class="chip" data-reason="Maintenance">🔧 Service</button>
-        <button type="button" class="chip" data-reason="Other">💬 Other</button>
+      <div>
+        <label for="reason">Reason for Visit</label>
+        <select id="reason">
+          <option value="Delivery">Delivery</option>
+          <option value="Guest">Guest</option>
+          <option value="Service">Service</option>
+          <option value="Other">Other</option>
+        </select>
       </div>
 
-      <label for="messageInput">Message</label>
-      <textarea id="messageInput" placeholder="e.g., I have a package at the gate..."></textarea>
-
-      <div class="actions">
-        <button type="button" class="btn btn-msg" id="sendMsgBtn">Send Text</button>
-        <button type="button" class="btn btn-call" id="callBtn">Audio Call</button>
+      <div class="row">
+        <button id="callBtn" class="btn-call">Ring / Audio Call</button>
+        <button id="endCallBtn" class="btn-end">End Call</button>
       </div>
-
-      <div class="status" id="statusBox"></div>
-    </div>
-
-    <!-- Live Audio Call Panel -->
-    <div class="card call-panel" id="callPanel">
-      <h2 style="font-size:17px; margin-bottom:6px;">Doorbell Call</h2>
-      <p class="subtitle" id="callStateText">Starting call...</p>
+      <div id="callStatus" class="status">Ready to call</div>
       <audio id="remoteAudio" autoplay playsinline></audio>
-      <button type="button" class="btn btn-end" id="endCallBtn">End Call</button>
     </div>
 
-    <!-- Live Chat Thread -->
-    <div class="card" id="chatCard" style="display:none;">
-      <h2 style="font-size:16px;">Messages</h2>
-      <div class="messages-list" id="messagesList"></div>
+    <div class="card">
+      <div>
+        <label for="msgText">Leave a Message</label>
+        <textarea id="msgText" rows="3" placeholder="Type a message for the resident..." maxlength="1000"></textarea>
+      </div>
+      <button id="sendBtn" class="btn-send">Send Message</button>
+      <div id="msgStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <strong>Messages</strong>
+      <div id="messagesList" class="messages">
+        <div class="sub">No messages yet.</div>
+      </div>
     </div>
   </div>
 
-  <!-- PeerJS for WebRTC Audio Calling -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-
-  <!-- Firebase Modular SDK (v10) -->
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
-      getFirestore, collection, addDoc, serverTimestamp,
-      query, orderBy, limit, onSnapshot
-    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+      getFirestore, collection, addDoc, doc, onSnapshot, query, orderBy, updateDoc, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
-    // =========================================================================
-    // REPLACE WITH YOUR FIREBASE WEB APP CONFIG
-    // (Firebase Console -> Project Settings -> Your Apps -> Web App)
-    // =========================================================================
-    const FIREBASE_CONFIG = {
-      apiKey: "AIzaSyA6GNSDRiuPuEL1LF5F9nGREuGAGXeRRc0",
+    const params = new URLSearchParams(window.location.search);
+    const doorId = (params.get("door") || "frontdoor").trim().replace(/[^a-zA-Z0-9_\-]/g, "") || "frontdoor";
+    const targetPeerId = "doorbell-" + doorId;
+    document.getElementById("doorLabel").textContent = "Door: " + doorId;
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAMbDUN4Q08JbIzJHWhqzBid9_qRAn0VVY",
       authDomain: "gen-lang-client-0220912373.firebaseapp.com",
       projectId: "gen-lang-client-0220912373",
       storageBucket: "gen-lang-client-0220912373.firebasestorage.app",
-      messagingSenderId: "683598696150",
-      appId: "1:683598696150:web:78edb6a551bec5d2394377"
+      messagingSenderId: "683598696150"
     };
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app, "ai-studio-android-qrdoorbe-b837ee94-ac46-4f82-8f58-c1b159a83311");
 
-    const params = new URLSearchParams(window.location.search);
-    const doorId = (params.get("door") || "front-door").trim();
-    document.getElementById("doorBadge").textContent = `Door ID: ${doorId}`;
-
-    const statusBox = document.getElementById("statusBox");
-    const sendMsgBtn = document.getElementById("sendMsgBtn");
     const callBtn = document.getElementById("callBtn");
     const endCallBtn = document.getElementById("endCallBtn");
-    const callPanel = document.getElementById("callPanel");
-    const callStateText = document.getElementById("callStateText");
+    const callStatus = document.getElementById("callStatus");
     const remoteAudio = document.getElementById("remoteAudio");
-    const chatCard = document.getElementById("chatCard");
+    const sendBtn = document.getElementById("sendBtn");
+    const msgStatus = document.getElementById("msgStatus");
     const messagesList = document.getElementById("messagesList");
 
-    function showStatus(text, type = "info") {
-      statusBox.textContent = text;
-      statusBox.className = `status ${type}`;
+    let peer = null;
+    let activeMediaCall = null;
+    let activeDataConn = null;
+    let localStream = null;
+    let activeCallDocRef = null;
+    let unsubscribeCallDoc = null;
+
+    function getVisitorName() {
+      return (document.getElementById("visitorName").value || "").trim() || "Visitor";
     }
-
-    if (FIREBASE_CONFIG.apiKey === "YOUR_API_KEY") {
-      showStatus("Setup incomplete: Replace FIREBASE_CONFIG in index.html with your Firebase Web App config.", "err");
+    function getReason() {
+      return document.getElementById("reason").value || "Other";
     }
-
-    const app = initializeApp(FIREBASE_CONFIG);
-    const db = getFirestore(app);
-
-    let selectedReason = "Delivery";
-    document.querySelectorAll(".chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
-        chip.classList.add("active");
-        selectedReason = chip.dataset.reason;
-      });
-    });
 
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, (m) => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-      }[m]));
+      return String(str).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
     }
 
-    // Listen for the latest 20 messages (ordered newest first, then reversed for display)
-    const msgsRef = collection(db, "doors", doorId, "messages");
-    onSnapshot(
-      query(msgsRef, orderBy("createdAt", "desc"), limit(20)),
-      (snapshot) => {
-        if (snapshot.empty) return;
-        chatCard.style.display = "block";
-        messagesList.innerHTML = "";
-        const docs = [];
-        snapshot.forEach((doc) => docs.push(doc.data()));
-        docs.reverse().forEach((data) => {
-          const div = document.createElement("div");
-          const isOwner = data.sender === "owner";
-          div.className = `msg-bubble ${isOwner ? "msg-owner" : "msg-visitor"}`;
-          div.innerHTML = `
-            <div class="msg-meta">${isOwner ? "Resident" : escapeHtml(data.visitorName || "Visitor")} • ${escapeHtml(data.reason || "")}</div>
-            <div>${escapeHtml(data.text || "")}</div>
-          `;
-          messagesList.appendChild(div);
-        });
-        messagesList.scrollTop = messagesList.scrollHeight;
-      },
-      (err) => {
-        console.error("Firestore read error:", err);
-        showStatus(`Firebase read error (${err.code}): ${err.message}`, "err");
-      }
-    );
-
-    // Send Text Message
-    sendMsgBtn.addEventListener("click", async () => {
-      const visitorName = document.getElementById("visitorName").value.trim() || "Visitor";
-      const text = document.getElementById("messageInput").value.trim();
-      if (!text) {
-        showStatus("Please type a short message first.", "err");
+    // Real-time two-way messages listener (shows both visitor messages and resident replies)
+    const messagesQuery = query(collection(db, "doors", doorId, "messages"), orderBy("createdAt", "asc"));
+    onSnapshot(messagesQuery, (snap) => {
+      if (snap.empty) {
+        messagesList.innerHTML = '<div class="sub">No messages yet.</div>';
         return;
       }
-      sendMsgBtn.disabled = true;
-      showStatus("Sending message...", "info");
+      messagesList.innerHTML = snap.docs.map((d) => {
+        const m = d.data();
+        const isOwner = String(m.sender || "").toLowerCase() === "owner";
+        const who = isOwner ? "Resident (Owner)" : (m.visitorName || "Visitor") + " • " + (m.reason || "Other");
+        return '<div class="msg ' + (isOwner ? "owner" : "visitor") + '">' +
+          '<div class="meta">' + escapeHtml(who) + '</div>' +
+          '<div>' + escapeHtml(m.text || m.message || "") + '</div></div>';
+      }).join("");
+      messagesList.scrollTop = messagesList.scrollHeight;
+    }, (err) => {
+      msgStatus.textContent = "Unable to sync messages: " + err.message;
+    });
+
+    sendBtn.addEventListener("click", async () => {
+      const textEl = document.getElementById("msgText");
+      const text = textEl.value.trim();
+      if (!text) return;
+      sendBtn.disabled = true;
+      msgStatus.textContent = "Sending message...";
       try {
-        await addDoc(msgsRef, {
-          visitorName,
-          reason: selectedReason,
-          text,
+        await addDoc(collection(db, "doors", doorId, "messages"), {
+          visitorName: getVisitorName(),
+          reason: getReason(),
+          text: text,
           sender: "visitor",
           createdAt: serverTimestamp()
         });
-        document.getElementById("messageInput").value = "";
-        showStatus("Message sent! The resident has been notified.", "ok");
+        textEl.value = "";
+        msgStatus.textContent = "Message sent!";
       } catch (err) {
-        console.error("Firestore write error:", err);
-        showStatus(`Failed to send (${err.code || "error"}): ${err.message}`, "err");
+        msgStatus.textContent = "Failed to send: " + err.message;
       } finally {
-        sendMsgBtn.disabled = false;
+        sendBtn.disabled = false;
       }
     });
 
-    // WebRTC Audio Call via PeerJS
-    let activePeer = null;
-    let activeCall = null;
-    let localStream = null;
-    let ringTimeout = null;
-
-    callBtn.addEventListener("click", async () => {
-      const visitorName = document.getElementById("visitorName").value.trim() || "Visitor";
-      callPanel.classList.add("active");
-      callBtn.disabled = true;
-      callStateText.textContent = "Checking microphone permission...";
-
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      } catch (err) {
-        callStateText.textContent = `Microphone blocked: ${err.message}. Allow mic access in browser settings.`;
-        callBtn.disabled = false;
-        return;
-      }
-
-      // Immediately update UI once mic is granted (never stay stuck on "Requesting microphone access")
-      callStateText.textContent = "Microphone ready. Ringing resident's phone...";
-
-      // Send Firestore ring alert in background without blocking PeerJS connection
-      addDoc(collection(db, "doors", doorId, "calls"), {
-        visitorName,
-        reason: selectedReason,
-        status: "ringing",
-        createdAt: serverTimestamp()
-      }).catch((err) => {
-        console.error("Firestore call alert error:", err);
-        showStatus(`Call alert warning (${err.code || "error"}): ${err.message}`, "err");
-      });
-
-      const targetPeerId = `doorbell-${doorId}`;
-      activePeer = new Peer({ debug: 1 });
-
-      ringTimeout = setTimeout(() => {
-        if (activeCall && !activeCall.open) {
-          callStateText.textContent = "No answer yet. Make sure the resident's app is open, or try sending a text.";
-        }
-      }, 20000);
-
-      activePeer.on("open", () => {
-        callStateText.textContent = `Calling resident (${doorId})...`;
-        activeCall = activePeer.call(targetPeerId, localStream, {
-          metadata: { visitorName, reason: selectedReason }
-        });
-
-        if (!activeCall) {
-          callStateText.textContent = "Could not start call. Resident's app may be offline.";
-          return;
-        }
-
-        activeCall.on("stream", (stream) => {
-          clearTimeout(ringTimeout);
-          remoteAudio.srcObject = stream;
-          remoteAudio.play().catch(() => {});
-          callStateText.textContent = "Connected! Speaking with resident.";
-        });
-
-        activeCall.on("close", cleanupCall);
-        activeCall.on("error", (err) => {
-          clearTimeout(ringTimeout);
-          callStateText.textContent = `Call error: ${err.message || "Resident unavailable"}`;
-        });
-      });
-
-      activePeer.on("error", (err) => {
-        clearTimeout(ringTimeout);
-        console.error("PeerJS error:", err);
-        if (err.type === "peer-unavailable") {
-          callStateText.textContent = "Resident's app is offline or not listening for calls right now. Try sending a text!";
-        } else {
-          callStateText.textContent = `Connection error (${err.type}): Try sending a text instead.`;
-        }
-      });
-    });
-
-    endCallBtn.addEventListener("click", cleanupCall);
-
-    function cleanupCall() {
-      clearTimeout(ringTimeout);
-      if (activeCall) { activeCall.close(); activeCall = null; }
-      if (activePeer) { activePeer.destroy(); activePeer = null; }
+    function cleanupCallUi(statusText) {
+      if (unsubscribeCallDoc) { unsubscribeCallDoc(); unsubscribeCallDoc = null; }
+      activeCallDocRef = null;
       if (localStream) {
-        localStream.getTracks().forEach((t) => t.stop());
+        localStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
         localStream = null;
       }
+      if (activeMediaCall) {
+        try {
+          const pc = activeMediaCall.peerConnection;
+          if (pc) pc.close();
+          activeMediaCall.close();
+        } catch (_) {}
+        activeMediaCall = null;
+      }
+      if (activeDataConn) {
+        try { activeDataConn.close(); } catch (_) {}
+        activeDataConn = null;
+      }
+      remoteAudio.srcObject = null;
+      callBtn.style.display = "block";
       callBtn.disabled = false;
-      callPanel.classList.remove("active");
+      endCallBtn.style.display = "none";
+      callStatus.textContent = statusText || "Ready to call";
     }
+
+    async function hangupFromWeb(statusText) {
+      const ref = activeCallDocRef;
+      if (activeDataConn && activeDataConn.open) {
+        try { activeDataConn.send({ type: "call-ended", action: "hangup", status: "ended" }); } catch (_) {}
+      }
+      cleanupCallUi(statusText || "Call ended");
+      if (ref) {
+        try {
+          await updateDoc(ref, { status: "ended", updatedAt: serverTimestamp() });
+        } catch (_) {}
+      }
+    }
+
+    function ensurePeer() {
+      return new Promise((resolve, reject) => {
+        if (peer && !peer.destroyed && peer.open) {
+          resolve(peer);
+          return;
+        }
+        if (peer) { try { peer.destroy(); } catch (_) {} }
+        peer = new Peer({
+          config: {
+            iceServers: [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:stun1.l.google.com:19302" }
+            ]
+          }
+        });
+        peer.on("open", () => resolve(peer));
+        peer.on("connection", (conn) => {
+          conn.on("data", (data) => {
+            if (data && (data.type === "call-ended" || data.action === "hangup" || data.status === "declined" || data.status === "ended")) {
+              cleanupCallUi(data.status === "declined" ? "Call declined by resident" : "Call ended by resident");
+            }
+          });
+        });
+        peer.on("error", (err) => reject(err));
+      });
+    }
+
+    callBtn.addEventListener("click", async () => {
+      callBtn.disabled = true;
+      callStatus.textContent = "Requesting microphone...";
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        callStatus.textContent = "Connecting to doorbell...";
+        const p = await ensurePeer();
+
+        // 1. Write ringing doc to Firestore & watch for instant answer/decline/end from Android
+        activeCallDocRef = await addDoc(collection(db, "doors", doorId, "calls"), {
+          visitorName: getVisitorName(),
+          reason: getReason(),
+          status: "ringing",
+          createdAt: serverTimestamp()
+        });
+        unsubscribeCallDoc = onSnapshot(activeCallDocRef, (snap) => {
+          const data = snap.data();
+          if (!data) return;
+          if (data.status === "answered") {
+            callStatus.textContent = "Connected with resident";
+          } else if (data.status === "declined") {
+            cleanupCallUi("Call declined by resident");
+          } else if (data.status === "ended") {
+            cleanupCallUi("Call ended");
+          }
+        });
+
+        // 2. Open PeerJS DataConnection for instant hangup signaling
+        activeDataConn = p.connect(targetPeerId, { reliable: true });
+        activeDataConn.on("data", (data) => {
+          if (data && (data.type === "call-ended" || data.action === "hangup" || data.status === "declined" || data.status === "ended")) {
+            cleanupCallUi(data.status === "declined" ? "Call declined by resident" : "Call ended by resident");
+          }
+        });
+
+        // 3. Place PeerJS audio call
+        activeMediaCall = p.call(targetPeerId, localStream, {
+          metadata: { visitorName: getVisitorName(), reason: getReason() }
+        });
+        callBtn.style.display = "none";
+        endCallBtn.style.display = "block";
+        callStatus.textContent = "Ringing resident...";
+
+        activeMediaCall.on("stream", (remoteStream) => {
+          remoteAudio.srcObject = remoteStream;
+          remoteAudio.play().catch(() => {});
+          callStatus.textContent = "Connected with resident";
+          remoteStream.getTracks().forEach((t) => {
+            t.addEventListener("ended", () => cleanupCallUi("Call ended"));
+          });
+        });
+        activeMediaCall.on("close", () => cleanupCallUi("Call ended"));
+        activeMediaCall.on("error", () => cleanupCallUi("Call ended"));
+        if (activeMediaCall.peerConnection) {
+          activeMediaCall.peerConnection.addEventListener("connectionstatechange", () => {
+            const st = activeMediaCall && activeMediaCall.peerConnection && activeMediaCall.peerConnection.connectionState;
+            if (st === "closed" || st === "failed" || st === "disconnected") {
+              cleanupCallUi("Call ended");
+            }
+          });
+        }
+      } catch (err) {
+        cleanupCallUi("Call error: " + (err && err.message ? err.message : err));
+      }
+    });
+
+    endCallBtn.addEventListener("click", () => {
+      hangupFromWeb("Call ended");
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (activeDataConn && activeDataConn.open) {
+        try { activeDataConn.send({ type: "call-ended", action: "hangup", status: "ended" }); } catch (_) {}
+      }
+    });
   </script>
 </body>
 </html>

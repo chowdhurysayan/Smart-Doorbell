@@ -2,85 +2,810 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Android Doorbell Audio Bridge</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>QR Doorbell PeerJS Receiver</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f1f5f9;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .panel {
+      background: #1b273f;
+      border: 1px solid #2d3e5e;
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .status {
+      display: inline-block;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #115e59;
+      color: #99f6e4;
+      margin-bottom: 10px;
+    }
+    .peer {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .detail {
+      margin-top: 6px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    audio { display: none; }
+  </style>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
-<body style="font-family:sans-serif; padding:16px; background:#0f172a; color:#f8fafc;">
-  <div id="status">Initializing doorbell receiver...</div>
-  <audio id="remoteAudio" autoplay playsinline></audio>
+<body>
+  <div class="panel">
+    <div id="statusBadge" class="status">Initializing…</div>
+    <div id="peerLabel" class="peer">Peer ID: —</div>
+    <div id="detailLabel" class="detail">Waiting for initDoorbell()…</div>
+    <audio id="remoteAudio" autoplay playsinline></audio>
+  </div>
 
   <script>
-    let peer = null;
-    let incomingCall = null;
-    let activeCall = null;
-    let localStream = null;
+    (function () {
+      let peer = null;
+      let currentDoorId = "front-door";
+      let currentPeerId = "";
+      let isConnecting = false;
+      let pendingCall = null;
+      let activeCall = null;
+      let localStream = null;
+      let autoAnswerPending = false;
+      let autoAnswerTimeout = null;
+      let ringingTimeout = null;
+      let reconnectTimer = null;
+      let retryCount = 0;
+      let isMuted = false;
+      let dataConnections = [];
 
-    function updateStatus(msg) {
-      document.getElementById("status").textContent = msg;
-      if (window.AndroidBridge && window.AndroidBridge.onStatusChanged) {
-        window.AndroidBridge.onStatusChanged(msg);
+      const statusBadge = document.getElementById("statusBadge");
+      const peerLabel = document.getElementById("peerLabel");
+      const detailLabel = document.getElementById("detailLabel");
+      const remoteAudio = document.getElementById("remoteAudio");
+
+      function sanitizeDoorId(raw) {
+        if (typeof raw !== "string") return "front-door";
+        const clean = raw.trim().replace(/[^a-zA-Z0-9_\-]/g, "");
+        return clean.length > 0 ? clean.slice(0, 64) : "front-door";
       }
-    }
 
-    // Called from Kotlin: webView.evaluateJavascript("initDoorbell('front-door')", null)
-    window.initDoorbell = function(doorId) {
-      if (peer) peer.destroy();
-      const peerId = "doorbell-" + doorId.trim();
-      peer = new Peer(peerId, { debug: 1 });
-
-      peer.on("open", (id) => {
-        updateStatus("Ready for calls (" + id + ")");
-      });
-
-      peer.on("call", (call) => {
-        incomingCall = call;
-        const visitorName = (call.metadata && call.metadata.visitorName) || "Visitor";
-        const reason = (call.metadata && call.metadata.reason) || "";
-        updateStatus("Incoming call from " + visitorName);
-
-        if (window.AndroidBridge && window.AndroidBridge.onIncomingCall) {
-          window.AndroidBridge.onIncomingCall(visitorName, reason);
+      function clearReconnectTimer() {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
         }
-      });
+      }
 
-      peer.on("error", (err) => {
-        updateStatus("Peer error: " + err.type);
-      });
-    };
+      function clearAutoAnswerTimer() {
+        if (autoAnswerTimeout) {
+          clearTimeout(autoAnswerTimeout);
+          autoAnswerTimeout = null;
+        }
+      }
 
-    // Called from Kotlin when user taps "Answer"
-    window.answerCall = async function() {
-      if (!incomingCall) return;
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        incomingCall.answer(localStream);
-        activeCall = incomingCall;
-        incomingCall = null;
+      function clearRingingTimer() {
+        if (ringingTimeout) {
+          clearTimeout(ringingTimeout);
+          ringingTimeout = null;
+        }
+      }
 
-        activeCall.on("stream", (remoteStream) => {
-          const audio = document.getElementById("remoteAudio");
-          audio.srcObject = remoteStream;
-          audio.play().catch(() => {});
-          updateStatus("Call connected");
+      function emitStatus(status, detail) {
+        statusBadge.textContent = status;
+        if (detail) {
+          detailLabel.textContent = detail;
+        }
+        if (window.AndroidBridge && typeof window.AndroidBridge.onStatusChanged === "function") {
+          try {
+            window.AndroidBridge.onStatusChanged(String(status));
+          } catch (err) {
+            console.warn("AndroidBridge.onStatusChanged error", err);
+          }
+        }
+      }
+
+      function emitIncomingCall(visitorName, reason) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.onIncomingCall === "function") {
+          try {
+            window.AndroidBridge.onIncomingCall(
+              String(visitorName || "Visitor"),
+              String(reason || "Other")
+            );
+          } catch (err) {
+            console.warn("AndroidBridge.onIncomingCall error", err);
+          }
+        }
+      }
+
+      function emitIncomingMessage(visitorName, reason, text) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.onIncomingMessage === "function") {
+          try {
+            window.AndroidBridge.onIncomingMessage(
+              String(visitorName || "Visitor").slice(0, 80),
+              String(reason || "Other").slice(0, 64),
+              String(text || "").slice(0, 1000)
+            );
+          } catch (err) {
+            console.warn("AndroidBridge.onIncomingMessage error", err);
+          }
+        }
+      }
+
+      function closeAllDataConnections() {
+        const list = dataConnections.slice();
+        dataConnections = [];
+        list.forEach(function (conn) {
+          try { conn.close(); } catch (_) {}
+        });
+      }
+
+      function handleIncomingDataPayload(raw, connMeta) {
+        let payload = raw;
+        if (typeof payload === "string") {
+          const trimmed = payload.trim();
+          if (!trimmed) return;
+          if (trimmed.charAt(0) === "{") {
+            try {
+              payload = JSON.parse(trimmed);
+            } catch (_) {
+              payload = { text: trimmed };
+            }
+          } else {
+            payload = { text: trimmed };
+          }
+        }
+        if (!payload || typeof payload !== "object") return;
+
+        // Detect remote hangup / cancel signal sent from the visitor webpage
+        const sigType = String(payload.type || payload.action || payload.event || "").toLowerCase();
+        const sigStatus = String(payload.status || "").toLowerCase();
+        if (
+          sigType === "hangup" ||
+          sigType === "end" ||
+          sigType === "end-call" ||
+          sigType === "call-ended" ||
+          sigType === "call-declined" ||
+          sigType === "cancel" ||
+          sigStatus === "ended" ||
+          sigStatus === "declined"
+        ) {
+          if (activeCall || pendingCall || autoAnswerPending) {
+            closeAllCalls(false);
+            emitStatus("ended", "Visitor ended the call.");
+            setTimeout(function () {
+              if (!activeCall && !pendingCall) {
+                reportReadyOrReconnect();
+              }
+            }, 250);
+          }
+          return;
+        }
+
+        if (payload.sender === "owner" || sigType === "ack" || sigType === "message-ack" || sigType === "ping") return;
+
+        const textCandidate = payload.text || payload.message || payload.body || payload.msg || payload.content || payload.note || "";
+        const text = String(textCandidate).trim();
+        if (!text) return;
+
+        const meta = (connMeta && typeof connMeta === "object") ? connMeta : {};
+        const visitorName = String(
+          payload.visitorName || payload.name || payload.senderName || meta.visitorName || meta.name || "Visitor"
+        ).trim() || "Visitor";
+        const reason = String(
+          payload.reason || payload.purpose || meta.reason || "Other"
+        ).trim() || "Other";
+
+        emitIncomingMessage(visitorName, reason, text);
+      }
+
+      function notifyRemoteHangup(remotePeerId, reason) {
+        const hangupPayload = {
+          type: "call-ended",
+          action: "hangup",
+          event: "call-ended",
+          status: reason || "ended",
+          createdAt: Date.now()
+        };
+
+        let sentToExisting = false;
+        dataConnections.forEach(function (conn) {
+          if (conn && conn.open && (!remotePeerId || conn.peer === remotePeerId)) {
+            try {
+              conn.send(hangupPayload);
+              sentToExisting = true;
+            } catch (_) {}
+          }
         });
 
-        activeCall.on("close", window.endCall);
-      } catch (err) {
-        updateStatus("Mic error: " + err.message);
+        // If no open DataConnection exists to the caller, open a brief one-shot signaling connection
+        if (!sentToExisting && remotePeerId && peer && !peer.destroyed && peer.open && !peer.disconnected) {
+          try {
+            const sigConn = peer.connect(remotePeerId, { reliable: true });
+            if (sigConn) {
+              sigConn.on("open", function () {
+                try { sigConn.send(hangupPayload); } catch (_) {}
+                setTimeout(function () {
+                  try { sigConn.close(); } catch (_) {}
+                }, 800);
+              });
+              sigConn.on("error", function () {
+                try { sigConn.close(); } catch (_) {}
+              });
+            }
+          } catch (_) {}
+        }
       }
-    };
 
-    // Called from Kotlin when user taps "Decline" or "End Call"
-    window.endCall = function() {
-      if (incomingCall) { incomingCall.close(); incomingCall = null; }
-      if (activeCall) { activeCall.close(); activeCall = null; }
-      if (localStream) {
-        localStream.getTracks().forEach((t) => t.stop());
-        localStream = null;
+      function forceCloseMediaConnection(call) {
+        if (!call) return;
+        try {
+          const pc = call.peerConnection;
+          if (pc) {
+            if (typeof pc.getSenders === "function") {
+              pc.getSenders().forEach(function (sender) {
+                try {
+                  if (sender && sender.track) {
+                    sender.track.enabled = false;
+                    sender.track.stop();
+                  }
+                  if (typeof pc.removeTrack === "function") {
+                    pc.removeTrack(sender);
+                  }
+                } catch (_) {}
+              });
+            }
+            if (typeof pc.getTransceivers === "function") {
+              pc.getTransceivers().forEach(function (transceiver) {
+                try { transceiver.stop(); } catch (_) {}
+              });
+            }
+            if (pc.signalingState !== "closed") {
+              try { pc.close(); } catch (_) {}
+            }
+          }
+        } catch (_) {}
+        try { call.close(); } catch (_) {}
       }
-      updateStatus("Call ended. Listening...");
-    };
+
+      function stopMedia() {
+        if (localStream) {
+          localStream.getTracks().forEach(function (track) {
+            try {
+              track.enabled = false;
+              track.stop();
+            } catch (_) {}
+          });
+          localStream = null;
+        }
+        try {
+          remoteAudio.pause();
+          remoteAudio.srcObject = null;
+        } catch (_) {}
+      }
+
+      function rejectUnansweredCall(call) {
+        if (!call) return;
+        try {
+          // PeerJS MediaConnection.close() is a no-op before answer(); sending a trackless
+          // MediaStream answer and immediately closing the PeerConnection forces a real WebRTC
+          // close signal to the visitor's browser without opening the microphone.
+          if (typeof MediaStream !== "undefined" && !call.open) {
+            call.answer(new MediaStream());
+            setTimeout(function () {
+              forceCloseMediaConnection(call);
+            }, 350);
+            return;
+          }
+        } catch (_) {}
+        forceCloseMediaConnection(call);
+      }
+
+      function closeAllCalls(shouldNotifyRemote, hangupReason) {
+        clearAutoAnswerTimer();
+        clearRingingTimer();
+        autoAnswerPending = false;
+        const prevPending = pendingCall;
+        const prevActive = activeCall;
+        const remotePeerId = (prevActive && prevActive.peer) || (prevPending && prevPending.peer) || null;
+        pendingCall = null;
+        activeCall = null;
+
+        if (shouldNotifyRemote && remotePeerId) {
+          notifyRemoteHangup(remotePeerId, hangupReason || "ended");
+        }
+
+        stopMedia();
+
+        if (prevPending) {
+          if (shouldNotifyRemote && !prevActive) {
+            rejectUnansweredCall(prevPending);
+          } else {
+            forceCloseMediaConnection(prevPending);
+          }
+        }
+        if (prevActive && prevActive !== prevPending) {
+          forceCloseMediaConnection(prevActive);
+        }
+      }
+
+      function schedulePeerRetry(reasonText, delayOverrideMs) {
+        clearReconnectTimer();
+        const delayMs = typeof delayOverrideMs === "number"
+          ? delayOverrideMs
+          : Math.min(2500 * Math.pow(1.4, retryCount), 10000);
+        retryCount = Math.min(retryCount + 1, 6);
+        emitStatus("connecting", reasonText + " — retrying in " + Math.ceil(delayMs / 1000) + "s…");
+        reconnectTimer = setTimeout(function () {
+          reconnectTimer = null;
+          createPeerInstance(currentDoorId);
+        }, delayMs);
+      }
+
+      function reportReadyOrReconnect() {
+        if (peer && !peer.destroyed && peer.open && !peer.disconnected) {
+          emitStatus("ready", "Ready and listening on " + currentPeerId);
+        } else if (peer && !peer.destroyed && peer.disconnected) {
+          emitStatus("connecting", "Reconnecting " + currentPeerId + "…");
+          try { peer.reconnect(); } catch (_) {
+            schedulePeerRetry("Reconnect failed", 2000);
+          }
+        } else if (!isConnecting) {
+          schedulePeerRetry("Re-registering bridge", 1500);
+        }
+      }
+
+      function handleCallEnded(call) {
+        clearRingingTimer();
+        if (activeCall === call) activeCall = null;
+        if (pendingCall === call) pendingCall = null;
+        if (!activeCall && !pendingCall) {
+          clearAutoAnswerTimer();
+          autoAnswerPending = false;
+          stopMedia();
+          emitStatus("ended", "Call ended.");
+          setTimeout(function () {
+            if (!activeCall && !pendingCall) {
+              reportReadyOrReconnect();
+            }
+          }, 300);
+        }
+      }
+
+      function wireCallEvents(call) {
+        let disconnectGraceTimer = null;
+
+        function clearDisconnectTimer() {
+          if (disconnectGraceTimer) {
+            clearTimeout(disconnectGraceTimer);
+            disconnectGraceTimer = null;
+          }
+        }
+
+        function onCallTerminated() {
+          clearDisconnectTimer();
+          handleCallEnded(call);
+        }
+
+        call.on("stream", function (remoteStream) {
+          remoteAudio.srcObject = remoteStream;
+          const playPromise = remoteAudio.play();
+          if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch(function () {});
+          }
+          // Detect immediate webpage hangup when remote audio tracks end
+          if (remoteStream && typeof remoteStream.getTracks === "function") {
+            remoteStream.getTracks().forEach(function (track) {
+              track.addEventListener("ended", function () {
+                const allEnded = remoteStream.getTracks().every(function (t) {
+                  return t.readyState === "ended";
+                });
+                if (allEnded && (activeCall === call || pendingCall === call)) {
+                  onCallTerminated();
+                }
+              });
+            });
+          }
+          emitStatus("connected", "Two-way audio connected with " + (call.peer || "visitor"));
+        });
+
+        call.on("close", onCallTerminated);
+
+        call.on("error", function (err) {
+          console.warn("Call error", err);
+          onCallTerminated();
+        });
+
+        // Monitor underlying RTCPeerConnection state so webpage hangup cuts Android immediately
+        // even when PeerJS does not emit MediaConnection 'close'
+        function attachPcMonitors() {
+          const pc = call.peerConnection;
+          if (!pc || pc.__doorbellMonitored) return;
+          pc.__doorbellMonitored = true;
+
+          function checkPcState() {
+            if (activeCall !== call && pendingCall !== call) {
+              clearDisconnectTimer();
+              return;
+            }
+            const iceState = pc.iceConnectionState;
+            const connState = pc.connectionState;
+            if (iceState === "closed" || iceState === "failed" || connState === "closed" || connState === "failed") {
+              onCallTerminated();
+            } else if (iceState === "disconnected" || connState === "disconnected") {
+              if (!disconnectGraceTimer) {
+                disconnectGraceTimer = setTimeout(function () {
+                  disconnectGraceTimer = null;
+                  if (activeCall !== call && pendingCall !== call) return;
+                  const currentIce = pc.iceConnectionState;
+                  const currentConn = pc.connectionState;
+                  if (
+                    currentIce === "disconnected" ||
+                    currentIce === "failed" ||
+                    currentIce === "closed" ||
+                    currentConn === "disconnected" ||
+                    currentConn === "failed" ||
+                    currentConn === "closed"
+                  ) {
+                    onCallTerminated();
+                  }
+                }, 1500);
+              }
+            } else if (iceState === "connected" || iceState === "completed" || connState === "connected") {
+              clearDisconnectTimer();
+            }
+          }
+
+          pc.addEventListener("iceconnectionstatechange", checkPcState);
+          pc.addEventListener("connectionstatechange", checkPcState);
+        }
+
+        attachPcMonitors();
+        setTimeout(attachPcMonitors, 400);
+      }
+
+      async function acceptCall(call) {
+        try {
+          clearAutoAnswerTimer();
+          clearRingingTimer();
+          autoAnswerPending = false;
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            emitStatus("error", "Microphone API unavailable in WebView");
+            return;
+          }
+          stopMedia();
+          localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          localStream.getAudioTracks().forEach(function (track) {
+            track.enabled = !isMuted;
+          });
+          activeCall = call;
+          if (pendingCall === call) {
+            pendingCall = null;
+          }
+          wireCallEvents(call);
+          call.answer(localStream);
+          emitStatus("connected", "Answered audio call from " + (call.peer || "visitor"));
+        } catch (err) {
+          autoAnswerPending = false;
+          stopMedia();
+          emitStatus("error", (err && err.message) ? err.message : "Microphone permission denied");
+          setTimeout(function () {
+            if (!activeCall && !pendingCall) {
+              reportReadyOrReconnect();
+            }
+          }, 1500);
+        }
+      }
+
+      function destroyCurrentPeer() {
+        clearReconnectTimer();
+        isConnecting = false;
+        closeAllCalls();
+        closeAllDataConnections();
+        if (peer) {
+          const oldPeer = peer;
+          peer = null;
+          try { oldPeer.removeAllListeners(); } catch (_) {}
+          try { oldPeer.destroy(); } catch (_) {}
+        }
+      }
+
+      function createPeerInstance(safeDoorId) {
+        destroyCurrentPeer();
+        currentDoorId = safeDoorId;
+        currentPeerId = "doorbell-" + safeDoorId;
+        peerLabel.textContent = "Peer ID: " + currentPeerId;
+
+        if (typeof Peer === "undefined") {
+          schedulePeerRetry("PeerJS SDK not loaded", 4000);
+          return;
+        }
+
+        isConnecting = true;
+        emitStatus("connecting", "Registering Peer ID " + currentPeerId + "…");
+
+        const instance = new Peer(currentPeerId, {
+          debug: 1,
+          pingInterval: 5000,
+          config: {
+            iceServers: [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:stun1.l.google.com:19302" },
+              { urls: "stun:stun2.l.google.com:19302" }
+            ]
+          }
+        });
+        peer = instance;
+
+        // Guard against silent handshake stalls on mobile networks
+        const handshakeGuard = setTimeout(function () {
+          if (peer === instance && isConnecting && !instance.open) {
+            schedulePeerRetry("PeerJS broker timeout", 2500);
+          }
+        }, 12000);
+
+        instance.on("open", function (id) {
+          if (peer !== instance) return;
+          clearTimeout(handshakeGuard);
+          clearReconnectTimer();
+          isConnecting = false;
+          retryCount = 0;
+          currentPeerId = id;
+          peerLabel.textContent = "Peer ID: " + id;
+          emitStatus("ready", "Ready and listening on " + id);
+        });
+
+        instance.on("call", function (call) {
+          if (peer !== instance) return;
+          // Close any stale previous call before handling the fresh visitor call
+          if (pendingCall && pendingCall !== call) {
+            try { pendingCall.close(); } catch (_) {}
+            pendingCall = null;
+          }
+          if (activeCall && activeCall !== call) {
+            try { activeCall.close(); } catch (_) {}
+            activeCall = null;
+            stopMedia();
+          }
+
+          pendingCall = call;
+          const meta = (call.metadata && typeof call.metadata === "object") ? call.metadata : {};
+          const visitorName = (meta.visitorName || meta.name || "Visitor").toString().slice(0, 80);
+          const reason = (meta.reason || "Other").toString().slice(0, 64);
+
+          call.on("close", function () {
+            if (pendingCall === call && !activeCall) {
+              handleCallEnded(call);
+            }
+          });
+
+          // Safety timeout so an abandoned pre-pickup call does not ring forever
+          clearRingingTimer();
+          ringingTimeout = setTimeout(function () {
+            ringingTimeout = null;
+            if (pendingCall === call && !activeCall) {
+              handleCallEnded(call);
+            }
+          }, 45000);
+
+          emitStatus("ringing", "Incoming call from " + visitorName + " (" + reason + ")");
+          emitIncomingCall(visitorName, reason);
+
+          if (autoAnswerPending) {
+            acceptCall(call);
+          }
+        });
+
+        // Listen for PeerJS DataConnection messages from the visitor web page
+        instance.on("connection", function (conn) {
+          if (peer !== instance || !conn) return;
+          dataConnections.push(conn);
+
+          conn.on("data", function (data) {
+            if (peer !== instance) return;
+            handleIncomingDataPayload(data, conn.metadata);
+            if (conn.open) {
+              try { conn.send({ type: "message-ack", ok: true, status: "delivered" }); } catch (_) {}
+            }
+          });
+
+          function removeConn() {
+            dataConnections = dataConnections.filter(function (c) { return c !== conn; });
+          }
+
+          conn.on("close", removeConn);
+          conn.on("error", removeConn);
+        });
+
+        instance.on("disconnected", function () {
+          if (peer !== instance || instance.destroyed) return;
+          isConnecting = true;
+          emitStatus("connecting", "Signaling paused — reconnecting " + currentPeerId + "…");
+          try {
+            instance.reconnect();
+          } catch (_) {
+            schedulePeerRetry("Reconnect exception", 2000);
+            return;
+          }
+          clearReconnectTimer();
+          reconnectTimer = setTimeout(function () {
+            if (peer === instance && instance.disconnected && !instance.destroyed) {
+              schedulePeerRetry("Signaling reconnect timed out", 2500);
+            }
+          }, 6000);
+        });
+
+        instance.on("close", function () {
+          if (peer !== instance) return;
+          clearTimeout(handshakeGuard);
+          isConnecting = false;
+          schedulePeerRetry("Peer closed", 2500);
+        });
+
+        instance.on("error", function (err) {
+          if (peer !== instance) return;
+          clearTimeout(handshakeGuard);
+          const errType = (err && err.type) ? String(err.type) : "unknown";
+          const errMsg = (err && err.message) ? String(err.message) : errType;
+
+          if (errType === "peer-unavailable") {
+            // Non-fatal: remote visitor closed before we answered
+            reportReadyOrReconnect();
+            return;
+          }
+
+          if (errType === "unavailable-id") {
+            // Broker is still releasing the previous lease for doorbell-{doorId}; retry cleanly
+            isConnecting = false;
+            schedulePeerRetry("Previous session expiring for " + currentPeerId, 3000);
+            return;
+          }
+
+          isConnecting = false;
+          schedulePeerRetry("PeerJS " + errType + ": " + errMsg, 3000);
+        });
+      }
+
+      window.initDoorbell = function (doorId, forceReconnect) {
+        const safeDoorId = sanitizeDoorId(doorId);
+        const targetPeerId = "doorbell-" + safeDoorId;
+        const force = Boolean(forceReconnect);
+
+        if (!force && peer && !peer.destroyed && currentPeerId === targetPeerId) {
+          if (peer.open && !peer.disconnected) {
+            emitStatus("ready", "Ready and listening on " + currentPeerId);
+            return;
+          }
+          if (peer.disconnected) {
+            emitStatus("connecting", "Reconnecting " + currentPeerId + "…");
+            try {
+              peer.reconnect();
+              return;
+            } catch (_) {
+              // Fall through to full recreate
+            }
+          }
+          if (isConnecting) {
+            // Already connecting to the same Peer ID; avoid destroying in-flight registration
+            return;
+          }
+        }
+
+        const isSameIdForceReconnect = force && peer && !peer.destroyed && currentPeerId === targetPeerId;
+        retryCount = 0;
+
+        if (isSameIdForceReconnect) {
+          // Give the PeerJS cloud server a brief window to release the old ID before re-registering
+          destroyCurrentPeer();
+          currentDoorId = safeDoorId;
+          currentPeerId = targetPeerId;
+          peerLabel.textContent = "Peer ID: " + currentPeerId;
+          schedulePeerRetry("Resetting bridge", 1500);
+        } else {
+          createPeerInstance(safeDoorId);
+        }
+      };
+
+      window.ensureConnected = function (doorId) {
+        const safeDoorId = sanitizeDoorId(doorId || currentDoorId);
+        if (peer && !peer.destroyed && currentPeerId === ("doorbell-" + safeDoorId)) {
+          if (peer.open && !peer.disconnected) {
+            return;
+          }
+          if (peer.disconnected) {
+            try {
+              peer.reconnect();
+              return;
+            } catch (_) {}
+          }
+          if (isConnecting) return;
+        }
+        window.initDoorbell(safeDoorId, false);
+      };
+
+      window.answerCall = function () {
+        if (pendingCall) {
+          acceptCall(pendingCall);
+        } else if (activeCall) {
+          emitStatus("connected", "Audio call already connected");
+        } else {
+          autoAnswerPending = true;
+          clearAutoAnswerTimer();
+          emitStatus("connecting", "Answered — waiting for visitor audio on " + currentPeerId);
+          autoAnswerTimeout = setTimeout(function () {
+            if (autoAnswerPending && !activeCall) {
+              autoAnswerPending = false;
+              reportReadyOrReconnect();
+            }
+          }, 15000);
+        }
+      };
+
+      window.endCall = function (reason) {
+        closeAllCalls(true, reason || "ended");
+        emitStatus("ended", "Call ended.");
+        setTimeout(function () {
+          if (!activeCall && !pendingCall) {
+            reportReadyOrReconnect();
+          }
+        }, 250);
+      };
+
+      window.declineCall = function () {
+        window.endCall("declined");
+      };
+
+      window.setMuted = function (muted) {
+        isMuted = Boolean(muted);
+        if (localStream) {
+          localStream.getAudioTracks().forEach(function (track) {
+            track.enabled = !isMuted;
+          });
+        }
+      };
+
+      window.sendOwnerMessage = function (ownerName, text) {
+        const cleanText = String(text || "").trim();
+        if (!cleanText) return;
+        const payload = {
+          type: "message",
+          sender: "owner",
+          visitorName: String(ownerName || "Resident").slice(0, 80),
+          reason: "Other",
+          text: cleanText.slice(0, 1000),
+          message: cleanText.slice(0, 1000),
+          createdAt: Date.now()
+        };
+        dataConnections.forEach(function (conn) {
+          if (conn && conn.open) {
+            try { conn.send(payload); } catch (_) {}
+          }
+        });
+      };
+
+      // Periodic health check so WebView never stays silently disconnected after idle/calls
+      setInterval(function () {
+        if (peer && !peer.destroyed && peer.disconnected && !reconnectTimer) {
+          try { peer.reconnect(); } catch (_) {}
+        }
+      }, 15000);
+
+      window.addEventListener("beforeunload", function () {
+        destroyCurrentPeer();
+      });
+    })();
   </script>
 </body>
 </html>

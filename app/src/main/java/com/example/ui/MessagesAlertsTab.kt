@@ -58,13 +58,14 @@ import com.example.R
 import com.example.data.DoorMessage
 import com.example.data.UiState
 import com.example.data.VisitorReason
-import com.example.ui.theme.AmberChime
-import com.example.ui.theme.AmberContainerLight
-import com.example.ui.theme.IndigoContainerLight
-import com.example.ui.theme.IndigoService
+import com.example.ui.theme.CyanAccentLight
+import com.example.ui.theme.CyanContainerLight
+import com.example.ui.theme.SoftTealContainerLight
+import com.example.ui.theme.SoftTealOnContainerLight
 import com.example.ui.theme.TealContainerLight
-import com.example.ui.theme.TealSignal
+import com.example.ui.theme.TealDeep
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,18 +77,34 @@ fun MessagesAlertsTab(
     isSendingReply: Boolean,
     micGranted: Boolean,
     notificationsGranted: Boolean,
+    highlightedMessageId: String? = null,
+    onHighlightConsumed: () -> Unit = {},
     onRequestPermissions: () -> Unit,
+    onRetrySync: () -> Unit,
     onSendReply: (String, () -> Unit) -> Unit,
     onDeleteMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var replyDraft by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
+    var activeHighlightId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val messageList = (messagesState as? UiState.Success)?.data.orEmpty()
 
+    LaunchedEffect(highlightedMessageId, messageList) {
+        val targetId = highlightedMessageId ?: return@LaunchedEffect
+        val idx = messageList.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            activeHighlightId = targetId
+            listState.animateScrollToItem(idx)
+            onHighlightConsumed()
+            delay(2200L)
+            activeHighlightId = null
+        }
+    }
+
     LaunchedEffect(messageList.size) {
-        if (messageList.isNotEmpty()) {
+        if (highlightedMessageId == null && messageList.isNotEmpty()) {
             listState.animateScrollToItem(messageList.lastIndex)
         }
     }
@@ -196,13 +213,24 @@ fun MessagesAlertsTab(
                                 shape = MaterialTheme.shapes.large,
                                 color = MaterialTheme.colorScheme.errorContainer
                             ) {
-                                Text(
-                                    text = messagesState.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                Column(
                                     modifier = Modifier.padding(18.dp),
-                                    textAlign = TextAlign.Center
-                                )
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = messagesState.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    FilledTonalButton(
+                                        onClick = onRetrySync,
+                                        modifier = Modifier.testTag("retry_messages_button")
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                }
                             }
                         }
                     }
@@ -213,8 +241,8 @@ fun MessagesAlertsTab(
                         } else {
                             LazyColumn(
                                 state = listState,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("messages_list")
@@ -222,6 +250,7 @@ fun MessagesAlertsTab(
                                 items(messagesState.data, key = { it.id }) { msg ->
                                     DoorMessageCard(
                                         message = msg,
+                                        isHighlighted = msg.id == activeHighlightId,
                                         onDelete = { onDeleteMessage(msg.id) }
                                     )
                                 }
@@ -376,6 +405,7 @@ private fun PermissionStatusPills(
 @Composable
 private fun DoorMessageCard(
     message: DoorMessage,
+    isHighlighted: Boolean = false,
     onDelete: () -> Unit
 ) {
     val isOwner = message.isFromOwner
@@ -386,75 +416,69 @@ private fun DoorMessageCard(
         horizontalArrangement = if (isOwner) Arrangement.End else Arrangement.Start
     ) {
         Surface(
-            modifier = Modifier
-                .widthIn(max = 360.dp)
-                .fillMaxWidth(0.9f),
+            modifier = Modifier.widthIn(min = 96.dp, max = 285.dp),
             shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isOwner) 18.dp else 4.dp,
-                bottomEnd = if (isOwner) 4.dp else 18.dp
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (isOwner) 16.dp else 4.dp,
+                bottomEnd = if (isOwner) 4.dp else 16.dp
             ),
             color = if (isOwner) {
                 MaterialTheme.colorScheme.primaryContainer
+            } else if (isHighlighted) {
+                MaterialTheme.colorScheme.secondaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
             },
-            tonalElevation = if (isOwner) 0.dp else 2.dp,
-            border = if (isOwner) null else BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-            )
+            tonalElevation = if (isOwner) 0.dp else 1.dp,
+            border = when {
+                isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                isOwner -> null
+                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            }
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = if (isOwner) {
-                                stringResource(R.string.sender_owner_label)
-                            } else {
-                                message.visitorName.ifBlank { "Visitor" }
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isOwner) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
-
-                        if (!isOwner) {
-                            ReasonBadge(reason = message.parsedReason)
+                    Text(
+                        text = if (isOwner) {
+                            stringResource(R.string.sender_owner_label)
+                        } else {
+                            message.visitorName.ifBlank { "Visitor" }
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isOwner) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         }
-                    }
+                    )
 
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = stringResource(R.string.delete_message_desc),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp)
-                        )
+                    if (!isOwner) {
+                        ReasonBadge(reason = message.parsedReason)
+                    } else {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = stringResource(R.string.delete_message_desc),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
 
                 Text(
-                    text = message.message,
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = if (isOwner) {
                         MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
@@ -466,7 +490,7 @@ private fun DoorMessageCard(
                     text = formattedTime,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isOwner) {
-                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -485,15 +509,15 @@ fun ReasonBadge(reason: VisitorReason) {
         color = bgColor
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(10.dp)
             )
             Text(
                 text = reason.label,
@@ -505,10 +529,10 @@ fun ReasonBadge(reason: VisitorReason) {
 }
 
 private fun reasonVisuals(reason: VisitorReason): Triple<Color, Color, ImageVector> = when (reason) {
-    VisitorReason.DELIVERY -> Triple(AmberContainerLight, AmberChime, Icons.Filled.LocalShipping)
-    VisitorReason.GUEST -> Triple(TealContainerLight, TealSignal, Icons.Filled.Person)
-    VisitorReason.SERVICE -> Triple(IndigoContainerLight, IndigoService, Icons.Filled.Build)
-    VisitorReason.OTHER -> Triple(Color(0xFFE2E8F0), Color(0xFF334155), Icons.Filled.NotificationsActive)
+    VisitorReason.DELIVERY -> Triple(SoftTealContainerLight, SoftTealOnContainerLight, Icons.Filled.LocalShipping)
+    VisitorReason.GUEST -> Triple(TealContainerLight, TealDeep, Icons.Filled.Person)
+    VisitorReason.SERVICE -> Triple(CyanContainerLight, CyanAccentLight, Icons.Filled.Build)
+    VisitorReason.OTHER -> Triple(Color(0xFFE1EEEC), Color(0xFF2D4A46), Icons.Filled.NotificationsActive)
 }
 
 @Composable
@@ -553,6 +577,10 @@ private fun EmptyMessagesState(doorId: String) {
 
 fun formatTimestamp(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: Date()
-    val formatter = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
-    return formatter.format(date)
+    val calMsg = java.util.Calendar.getInstance().apply { time = date }
+    val calNow = java.util.Calendar.getInstance()
+    val sameDay = calMsg.get(java.util.Calendar.YEAR) == calNow.get(java.util.Calendar.YEAR) &&
+        calMsg.get(java.util.Calendar.DAY_OF_YEAR) == calNow.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "h:mm a" else "MMM d, h:mm a"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(date)
 }

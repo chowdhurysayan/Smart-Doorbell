@@ -37,10 +37,9 @@ data class Door(
 @IgnoreExtraProperties
 data class DoorMessage(
     @DocumentId val id: String = "",
-    val ownerId: String = "",
     val visitorName: String = "",
     val reason: String = VisitorReason.OTHER.label,
-    val message: String = "",
+    val text: String = "",
     val sender: String = "visitor",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
@@ -57,11 +56,9 @@ data class DoorMessage(
 @IgnoreExtraProperties
 data class DoorCall(
     @DocumentId val id: String = "",
-    val ownerId: String = "",
     val visitorName: String = "",
     val reason: String = VisitorReason.OTHER.label,
     val status: String = STATUS_RINGING,
-    val peerId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

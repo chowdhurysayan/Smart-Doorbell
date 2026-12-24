@@ -2,36 +2,43 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Architectural Slate + Vivid Teal + Warm Chime Amber palette
-val SlateInk = Color(0xFF0F172A)
-val SlateSurfaceDark = Color(0xFF131C2E)
-val SlateCardDark = Color(0xFF1B273F)
-val SlateBorderDark = Color(0xFF2D3E5E)
+// Unified Architectural Slate + Vivid Teal/Emerald palette (Daylight & Night)
+val SlateInk = Color(0xFF0B1416)
+val SlateSurfaceDark = Color(0xFF101D20)
+val SlateCardDark = Color(0xFF16272B)
+val SlateCardHighDark = Color(0xFF1D3237)
+val SlateBorderDark = Color(0xFF284349)
 
-val IvoryCanvas = Color(0xFFF6F8FA)
+val IvoryCanvas = Color(0xFFF3F8F7)
 val PureSurface = Color(0xFFFFFFFF)
-val MistContainer = Color(0xFFEAF0F6)
-val SlateOutline = Color(0xFFC5D0DE)
+val MistSurfaceLow = Color(0xFFEDF4F3)
+val MistContainer = Color(0xFFE1EEEC)
+val MistContainerHigh = Color(0xFFD5E6E3)
+val SlateOutline = Color(0xFFBDD3CF)
 
 val TealSignal = Color(0xFF0D9488)
+val TealDeep = Color(0xFF0F766E)
 val TealBright = Color(0xFF14B8A6)
 val TealGlow = Color(0xFF2DD4BF)
+
 val TealContainerLight = Color(0xFFCCFBF1)
-val TealOnContainerLight = Color(0xFF084C46)
+val TealOnContainerLight = Color(0xFF064E47)
+val SoftTealContainerLight = Color(0xFFD1FAE5)
+val SoftTealOnContainerLight = Color(0xFF064E3B)
+
 val TealContainerDark = Color(0xFF115E59)
 val TealOnContainerDark = Color(0xFF99F6E4)
+val SoftTealContainerDark = Color(0xFF134E4A)
+val SoftTealOnContainerDark = Color(0xFFCCFBF1)
 
-val AmberChime = Color(0xFFD97706)
-val AmberBright = Color(0xFFF59E0B)
-val AmberContainerLight = Color(0xFFFEF3C7)
-val AmberOnContainerLight = Color(0xFF78350F)
-val AmberContainerDark = Color(0xFF78350F)
-val AmberOnContainerDark = Color(0xFFFDE68A)
+val CyanAccentLight = Color(0xFF0E7490)
+val CyanContainerLight = Color(0xFFCFFAFE)
+val CyanOnContainerLight = Color(0xFF164E63)
+val CyanAccentDark = Color(0xFF38BDF8)
+val CyanContainerDark = Color(0xFF0C4A6E)
+val CyanOnContainerDark = Color(0xFFBAE6FD)
 
-val IndigoService = Color(0xFF4F46E5)
-val IndigoContainerLight = Color(0xFFE0E7FF)
-val IndigoOnContainerLight = Color(0xFF312E81)
-
+// Semantic call actions only (universal green Answer / red Decline & End)
 val CoralDecline = Color(0xFFDC2626)
 val CoralBright = Color(0xFFEF4444)
 val CoralContainerLight = Color(0xFFFEE2E2)
@@ -42,7 +49,10 @@ val CoralOnContainerDark = Color(0xFFFECACA)
 val EmeraldAnswer = Color(0xFF16A34A)
 val EmeraldBright = Color(0xFF22C55E)
 
-val TextPrimaryLight = Color(0xFF0F172A)
-val TextSecondaryLight = Color(0xFF475569)
-val TextPrimaryDark = Color(0xFFF1F5F9)
-val TextSecondaryDark = Color(0xFF94A3B8)
+val TextPrimaryLight = Color(0xFF0D1F1D)
+val TextSecondaryLight = Color(0xFF425E5A)
+val TextPrimaryDark = Color(0xFFEBF5F3)
+val TextSecondaryDark = Color(0xFF90ADA8)
+
+// Compatibility alias so untouched IntercomWebView uses the unified teal theme
+val AmberBright = TealGlow

@@ -53,12 +53,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DoorCall
 import com.example.data.PeerBridgeState
-import com.example.ui.theme.AmberBright
 import com.example.ui.theme.CoralDecline
 import com.example.ui.theme.EmeraldAnswer
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SlateInk
+import com.example.ui.theme.TealGlow
 import kotlinx.coroutines.delay
 
 @Composable
@@ -150,13 +150,13 @@ private fun RingingCallBanner(
                             .size(52.dp)
                             .scale(pulseScale)
                             .clip(CircleShape)
-                            .background(AmberBright.copy(alpha = 0.25f))
+                            .background(TealGlow.copy(alpha = 0.25f))
                     )
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(AmberBright),
+                            .background(TealGlow),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -172,7 +172,7 @@ private fun RingingCallBanner(
                     Text(
                         text = "${stringResource(R.string.incoming_call_label)} • $doorId",
                         style = MaterialTheme.typography.labelMedium,
-                        color = AmberBright
+                        color = TealGlow
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

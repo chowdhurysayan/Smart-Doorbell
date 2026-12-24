@@ -25,16 +25,26 @@ service cloud.firestore {
     }
 
     function isValidReason(reason) {
-      return reason is string && reason in ['Delivery', 'Guest', 'Service', 'Other'];
+      return reason is string && reason.size() >= 1 && reason.size() <= 64;
     }
 
     function isValidTimestamp(ts) {
-      return ts is timestamp && ts <= request.time;
+      return ts is timestamp && ts <= request.time + duration.value(5, 'm');
+    }
+
+    function isValidVisitorTimestamp(ts) {
+      return isValidTimestamp(ts) ||
+             (ts is int && ts > 0) ||
+             (ts is string && ts.size() >= 8 && ts.size() <= 40);
     }
 
     function ownsDoor(doorId) {
       return exists(/databases/$(database)/documents/doors/$(doorId)) &&
              get(/databases/$(database)/documents/doors/$(doorId)).data.ownerId == request.auth.uid;
+    }
+
+    function doorExists(doorId) {
+      return exists(/databases/$(database)/documents/doors/$(doorId));
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
@@ -47,28 +57,34 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function hasValidMessageBody(data) {
+      return (('text' in data) && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000) ||
+             (('message' in data) && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000);
+    }
+
     function isValidDoorMessage(data) {
-      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-             data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 80 &&
-             isValidReason(data.reason) &&
-             data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
-             data.sender is string && data.sender in ['visitor', 'owner'] &&
-             isValidTimestamp(data.createdAt);
+      return (!('visitorName' in data) || (data.visitorName is string && data.visitorName.size() <= 80)) &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 64)) &&
+             hasValidMessageBody(data) &&
+             (!('sender' in data) || (data.sender is string && data.sender in ['visitor', 'owner'])) &&
+             (!('doorId' in data) || (data.doorId is string && data.doorId.size() >= 1 && data.doorId.size() <= 64)) &&
+             (('createdAt' in data && isValidVisitorTimestamp(data.createdAt)) ||
+              ('timestamp' in data && isValidVisitorTimestamp(data.timestamp)));
     }
 
     function isValidDoorCall(data) {
-      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-             data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 80 &&
-             isValidReason(data.reason) &&
+      return (!('visitorName' in data) || (data.visitorName is string && data.visitorName.size() <= 80)) &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 64)) &&
              data.status is string && data.status in ['ringing', 'answered', 'declined', 'ended'] &&
-             (!('peerId' in data) || data.peerId == null || (data.peerId is string && data.peerId.size() <= 128)) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             (!('doorId' in data) || (data.doorId is string && data.doorId.size() >= 1 && data.doorId.size() <= 64)) &&
+             (!('peerId' in data) || (data.peerId is string && data.peerId.size() <= 128)) &&
+             isValidVisitorTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || data.updatedAt == null || isValidVisitorTimestamp(data.updatedAt));
     }
 
     // --- COLLECTION RULES: DOORS ---
     match /doors/{doorId} {
-      allow get: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(doorId) && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
 
       allow create: if isSignedIn() &&
@@ -92,65 +108,73 @@ service cloud.firestore {
 
       // --- SUBCOLLECTION RULES: MESSAGES ---
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(doorId) && isValidId(messageId) && existing().ownerId == request.auth.uid;
-        allow list: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+        // Both the resident app and a visitor who scanned the door's QR code can read
+        // the live two-way intercom chat for that registered door.
+        allow get: if isValidId(doorId) && isValidId(messageId) &&
+                      ((isSignedIn() && ownsDoor(doorId)) || doorExists(doorId));
+        allow list: if isValidId(doorId) &&
+                       ((isSignedIn() && ownsDoor(doorId)) || doorExists(doorId));
 
-        allow create: if isSignedIn() &&
-                         isValidId(doorId) &&
+        // Resident owner can write owner replies (or persist PeerJS visitor messages);
+        // QR visitors can post validated visitor messages (never sender == 'owner') on an existing door.
+        allow create: if isValidId(doorId) &&
                          isValidId(messageId) &&
-                         incoming().ownerId == request.auth.uid &&
-                         incoming().keys().hasAll(['ownerId', 'visitorName', 'reason', 'message', 'sender', 'createdAt']) &&
-                         incoming().keys().hasOnly(['ownerId', 'visitorName', 'reason', 'message', 'sender', 'createdAt']) &&
+                         incoming().keys().hasOnly(['visitorName', 'reason', 'text', 'message', 'sender', 'createdAt', 'timestamp', 'doorId']) &&
                          isValidDoorMessage(incoming()) &&
-                         ownsDoor(doorId);
+                         (
+                           (isSignedIn() && ownsDoor(doorId)) ||
+                           ((!('sender' in incoming()) || incoming().sender == 'visitor') && doorExists(doorId))
+                         );
 
         // Messages are append-only immutable conversation logs
         allow update: if false;
 
-        allow delete: if isSignedIn() && isValidId(doorId) && isValidId(messageId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(doorId) && isValidId(messageId) && ownsDoor(doorId);
       }
 
       // --- SUBCOLLECTION RULES: CALLS ---
       match /calls/{callId} {
-        allow get: if isSignedIn() && isValidId(doorId) && isValidId(callId) && existing().ownerId == request.auth.uid;
-        allow list: if isSignedIn() && isValidId(doorId) && existing().ownerId == request.auth.uid;
+        // Visitor webpage can observe its exact callId document (get) for answer/decline/hangup status,
+        // while full call history listing remains strictly owner-only.
+        allow get: if isValidId(doorId) && isValidId(callId) &&
+                      ((isSignedIn() && ownsDoor(doorId)) || doorExists(doorId));
+        allow list: if isSignedIn() && isValidId(doorId) && ownsDoor(doorId);
 
-        allow create: if isSignedIn() &&
-                         isValidId(doorId) &&
+        // Visitors on the web page or the resident can create a validated 'ringing' call on an existing door.
+        allow create: if isValidId(doorId) &&
                          isValidId(callId) &&
-                         incoming().ownerId == request.auth.uid &&
-                         incoming().keys().hasAll(['ownerId', 'visitorName', 'reason', 'status', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerId', 'visitorName', 'reason', 'status', 'peerId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasAll(['status', 'createdAt']) &&
+                         incoming().keys().hasOnly(['visitorName', 'reason', 'status', 'createdAt', 'updatedAt', 'doorId', 'peerId']) &&
                          incoming().status == 'ringing' &&
                          isValidDoorCall(incoming()) &&
-                         ownsDoor(doorId);
-
-        allow update: if isSignedIn() &&
-                         isValidId(doorId) &&
-                         isValidId(callId) &&
-                         isValidDoorCall(incoming()) &&
-                         existing().ownerId == request.auth.uid &&
-                         incoming().ownerId == existing().ownerId &&
-                         incoming().visitorName == existing().visitorName &&
-                         incoming().reason == existing().reason &&
-                         incoming().createdAt == existing().createdAt &&
-                         !(existing().status in ['declined', 'ended']) &&
                          (
-                           // Action: Answer ringing call
-                           (existing().status == 'ringing' &&
-                            incoming().status == 'answered' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-                           // Action: Decline ringing call
-                           (existing().status == 'ringing' &&
-                            incoming().status == 'declined' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-                           // Action: End ringing or active call
-                           (existing().status in ['ringing', 'answered'] &&
-                            incoming().status == 'ended' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                           (isSignedIn() && ownsDoor(doorId)) ||
+                           doorExists(doorId)
                          );
 
-        allow delete: if isSignedIn() && isValidId(doorId) && isValidId(callId) && existing().ownerId == request.auth.uid;
+        allow update: if isValidId(doorId) &&
+                         isValidId(callId) &&
+                         isValidDoorCall(incoming()) &&
+                         incoming().get('visitorName', '') == existing().get('visitorName', '') &&
+                         incoming().get('reason', '') == existing().get('reason', '') &&
+                         incoming().createdAt == existing().createdAt &&
+                         !(existing().status in ['declined', 'ended']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                         (
+                           // Owner can answer, decline, or end a call
+                           (isSignedIn() && ownsDoor(doorId) &&
+                             (
+                               (existing().status == 'ringing' && incoming().status in ['answered', 'declined', 'ended']) ||
+                               (existing().status == 'answered' && incoming().status == 'ended')
+                             )
+                           ) ||
+                           // Visitor webpage can only hang up (transition ringing/answered -> ended) on an existing door
+                           (doorExists(doorId) &&
+                             existing().status in ['ringing', 'answered'] &&
+                             incoming().status == 'ended')
+                         );
+
+        allow delete: if isSignedIn() && isValidId(doorId) && isValidId(callId) && ownsDoor(doorId);
       }
     }
   }

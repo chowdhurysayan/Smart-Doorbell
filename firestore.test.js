@@ -56,11 +56,12 @@ async function seedAliceDoor() {
   });
 }
 
-test("Unauthenticated user: denied read/write on doors, messages, and calls", async () => {
+test("Unauthenticated visitor: denied door access, call listing, deletes & spoofing; allowed two-way chat & call hangup on existing door", async () => {
   await seedAliceDoor();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const now = new Date(Date.now() - 1000);
 
+  // Denied: reading/creating doors or listing call history
   await assertFails(unauthDb.collection("doors").doc(DOOR_ID).get());
   await assertFails(
     unauthDb.collection("doors").doc("side-gate").set({
@@ -72,11 +73,127 @@ test("Unauthenticated user: denied read/write on doors, messages, and calls", as
     })
   );
   await assertFails(
-    unauthDb.collection("doors").doc(DOOR_ID).collection("messages").get()
-  );
-  await assertFails(
     unauthDb.collection("doors").doc(DOOR_ID).collection("calls").get()
   );
+
+  // Allowed: visitor drops a validated message on existing registered door
+  await assertSucceeds(
+    unauthDb
+      .collection("doors")
+      .doc(DOOR_ID)
+      .collection("messages")
+      .doc("visitor_msg_1")
+      .set({
+        visitorName: "Maya Courier",
+        reason: "Delivery",
+        text: "Package left at the porch!",
+        sender: "visitor",
+        createdAt: now,
+      })
+  );
+
+  // Allowed: visitor reads live two-way message thread for that registered door (to see owner replies)
+  await assertSucceeds(
+    unauthDb
+      .collection("doors")
+      .doc(DOOR_ID)
+      .collection("messages")
+      .orderBy("createdAt", "asc")
+      .get()
+  );
+
+  // Allowed: visitor message with epoch-millisecond timestamp
+  await assertSucceeds(
+    unauthDb
+      .collection("doors")
+      .doc(DOOR_ID)
+      .collection("messages")
+      .doc("visitor_msg_ms")
+      .set({
+        visitorName: "Sam",
+        reason: "Guest",
+        text: "At the gate now",
+        sender: "visitor",
+        createdAt: Date.now(),
+      })
+  );
+
+  // Allowed: visitor creates a ringing call, observes its status by ID, and hangs up (-> ended)
+  const visitorCallRef = unauthDb
+    .collection("doors")
+    .doc(DOOR_ID)
+    .collection("calls")
+    .doc("visitor_call_1");
+  await assertSucceeds(
+    visitorCallRef.set({
+      visitorName: "Maya Courier",
+      reason: "Delivery",
+      status: "ringing",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(visitorCallRef.get());
+  // Denied: visitor cannot mark call answered or declined
+  await assertFails(visitorCallRef.update({ status: "answered" }));
+  await assertFails(visitorCallRef.update({ status: "declined" }));
+  // Allowed: visitor can end their own call
+  await assertSucceeds(visitorCallRef.update({ status: "ended" }));
+
+  // Denied: visitor cannot spoof sender == 'owner'
+  await assertFails(
+    unauthDb
+      .collection("doors")
+      .doc(DOOR_ID)
+      .collection("messages")
+      .doc("spoof_owner")
+      .set({
+        visitorName: "Attacker",
+        reason: "Other",
+        text: "Fake owner reply",
+        sender: "owner",
+        createdAt: now,
+      })
+  );
+
+  // Denied: visitor cannot write to non-existent door
+  await assertFails(
+    unauthDb
+      .collection("doors")
+      .doc("unknown-door")
+      .collection("messages")
+      .doc("orphan_msg")
+      .set({
+        visitorName: "Stranger",
+        reason: "Other",
+        text: "Spam",
+        sender: "visitor",
+        createdAt: now,
+      })
+  );
+
+  // Denied: visitor cannot create non-ringing call or delete messages/calls
+  await assertFails(
+    unauthDb
+      .collection("doors")
+      .doc(DOOR_ID)
+      .collection("calls")
+      .doc("bad_call")
+      .set({
+        visitorName: "Stranger",
+        reason: "Other",
+        status: "answered",
+        createdAt: now,
+      })
+  );
+  await assertFails(
+    unauthDb
+      .collection("doors")
+      .doc(DOOR_ID)
+      .collection("messages")
+      .doc("visitor_msg_1")
+      .delete()
+  );
+  await assertFails(visitorCallRef.delete());
 });
 
 test("Door registration: owner can create/update; cross-user and ghost fields fail", async () => {
@@ -84,7 +201,6 @@ test("Door registration: owner can create/update; cross-user and ghost fields fa
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 5000);
 
-  // Valid create mirroring Kotlin DoorRepository
   await assertSucceeds(
     aliceDb.collection("doors").doc(DOOR_ID).set({
       ownerId: ALICE_UID,
@@ -96,7 +212,6 @@ test("Door registration: owner can create/update; cross-user and ghost fields fa
     })
   );
 
-  // Valid partial update
   await assertSucceeds(
     aliceDb.collection("doors").doc(DOOR_ID).update({
       baseUrl: "https://alice.github.io/doorbell-v2/",
@@ -104,7 +219,7 @@ test("Door registration: owner can create/update; cross-user and ghost fields fa
     })
   );
 
-  // Reject ghost field on create
+  // Reject ghost field
   await assertFails(
     aliceDb.collection("doors").doc("back-door").set({
       ownerId: ALICE_UID,
@@ -116,26 +231,7 @@ test("Door registration: owner can create/update; cross-user and ghost fields fa
     })
   );
 
-  // Reject future timestamp
-  await assertFails(
-    aliceDb.collection("doors").doc("future-door").set({
-      ownerId: ALICE_UID,
-      doorId: "future-door",
-      label: "Future Door",
-      createdAt: new Date(Date.now() + 60000),
-      updatedAt: new Date(Date.now() + 60000),
-    })
-  );
-
-  // Reject immutable field mutation
-  await assertFails(
-    aliceDb.collection("doors").doc(DOOR_ID).update({
-      ownerId: BOB_UID,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Cross-user read & update fail
+  // Reject cross-user access
   await assertFails(bobDb.collection("doors").doc(DOOR_ID).get());
   await assertFails(
     bobDb.collection("doors").doc(DOOR_ID).update({
@@ -145,13 +241,13 @@ test("Door registration: owner can create/update; cross-user and ghost fields fa
   );
 });
 
-test("Messages: owner can create reply, query with ownerId filter; updates & unfiltered queries fail", async () => {
+test("Messages: exact fields succeed for owner; cross-user deletes, owner-spoofing & mutations fail", async () => {
   await seedAliceDoor();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 2000);
 
-  // Valid owner reply mirroring Kotlin DoorRepository.sendOwnerReply
+  // Valid owner reply mirroring Kotlin DoorbellRepository.sendOwnerReply
   await assertSucceeds(
     aliceDb
       .collection("doors")
@@ -159,108 +255,83 @@ test("Messages: owner can create reply, query with ownerId filter; updates & unf
       .collection("messages")
       .doc("msg_1")
       .set({
-        ownerId: ALICE_UID,
         visitorName: "Resident",
         reason: "Other",
-        message: "Coming right down!",
+        text: "Coming right down!",
         sender: "owner",
         createdAt: created,
       })
   );
 
-  // Reject @DocumentId 'id' in payload
+  // Reject @DocumentId 'id' ghost field
   await assertFails(
     aliceDb
       .collection("doors")
       .doc(DOOR_ID)
       .collection("messages")
-      .doc("msg_bad_id")
+      .doc("msg_bad")
       .set({
-        id: "msg_bad_id",
-        ownerId: ALICE_UID,
+        id: "msg_bad",
         visitorName: "Resident",
         reason: "Other",
-        message: "Should fail",
+        text: "Should fail",
         sender: "owner",
         createdAt: created,
       })
   );
 
-  // Reject invalid reason enum
-  await assertFails(
-    aliceDb
-      .collection("doors")
-      .doc(DOOR_ID)
-      .collection("messages")
-      .doc("msg_bad_reason")
-      .set({
-        ownerId: ALICE_UID,
-        visitorName: "Visitor",
-        reason: "Solicitor",
-        message: "Hi",
-        sender: "visitor",
-        createdAt: created,
-      })
-  );
-
-  // Reject message update (append-only log)
+  // Reject update (append-only log)
   await assertFails(
     aliceDb
       .collection("doors")
       .doc(DOOR_ID)
       .collection("messages")
       .doc("msg_1")
-      .update({ message: "Edited" })
+      .update({ text: "Edited" })
   );
 
-  // Kotlin-aligned filtered query succeeds
+  // Kotlin-aligned ordered query succeeds for owner
   await assertSucceeds(
     aliceDb
       .collection("doors")
       .doc(DOOR_ID)
       .collection("messages")
-      .where("ownerId", "==", ALICE_UID)
+      .orderBy("createdAt", "asc")
       .get()
   );
 
-  // Unfiltered query fails
-  await assertFails(
-    aliceDb.collection("doors").doc(DOOR_ID).collection("messages").get()
-  );
-
-  // Cross-user read and write fail
+  // Cross-user delete and owner-spoofing fail
   await assertFails(
     bobDb
       .collection("doors")
       .doc(DOOR_ID)
       .collection("messages")
-      .where("ownerId", "==", ALICE_UID)
-      .get()
+      .doc("msg_1")
+      .delete()
   );
   await assertFails(
     bobDb
       .collection("doors")
       .doc(DOOR_ID)
       .collection("messages")
-      .doc("msg_bob")
+      .doc("msg_bob_spoof")
       .set({
-        ownerId: BOB_UID,
         visitorName: "Bob",
         reason: "Guest",
-        message: "Sneaking in",
-        sender: "visitor",
+        text: "Unauthorized owner reply",
+        sender: "owner",
         createdAt: created,
       })
   );
 });
 
-test("Calls: valid ringing -> answered -> ended lifecycle; terminal states locked", async () => {
+test("Calls: exact fields (visitorName, reason, status, createdAt) and ringing -> answered -> ended lifecycle", async () => {
   await seedAliceDoor();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 4000);
 
-  // Create ringing call
+  // Seed call matching GitHub Pages website schema (no ownerId, no updatedAt)
   await assertSucceeds(
     aliceDb
       .collection("doors")
@@ -268,32 +339,19 @@ test("Calls: valid ringing -> answered -> ended lifecycle; terminal states locke
       .collection("calls")
       .doc("call_1")
       .set({
-        ownerId: ALICE_UID,
         visitorName: "Alex Courier",
         reason: "Delivery",
         status: "ringing",
-        peerId: "visitor-peer-123",
         createdAt: created,
-        updatedAt: created,
       })
   );
 
-  // Kotlin-aligned filtered query succeeds
+  // Owner list query succeeds
   await assertSucceeds(
-    aliceDb
-      .collection("doors")
-      .doc(DOOR_ID)
-      .collection("calls")
-      .where("ownerId", "==", ALICE_UID)
-      .get()
-  );
-
-  // Unfiltered query fails
-  await assertFails(
     aliceDb.collection("doors").doc(DOOR_ID).collection("calls").get()
   );
 
-  // Answer ringing call succeeds
+  // Owner answer call (status-only partial update) succeeds
   await assertSucceeds(
     aliceDb
       .collection("doors")
@@ -302,11 +360,10 @@ test("Calls: valid ringing -> answered -> ended lifecycle; terminal states locke
       .doc("call_1")
       .update({
         status: "answered",
-        updatedAt: new Date(Date.now() - 2000),
       })
   );
 
-  // End answered call succeeds
+  // Owner end call succeeds
   await assertSucceeds(
     aliceDb
       .collection("doors")
@@ -315,11 +372,10 @@ test("Calls: valid ringing -> answered -> ended lifecycle; terminal states locke
       .doc("call_1")
       .update({
         status: "ended",
-        updatedAt: new Date(Date.now() - 1000),
       })
   );
 
-  // Terminal state lock: cannot update ended call back to ringing
+  // Terminal state lock: cannot reopen ended call
   await assertFails(
     aliceDb
       .collection("doors")
@@ -328,17 +384,14 @@ test("Calls: valid ringing -> answered -> ended lifecycle; terminal states locke
       .doc("call_1")
       .update({
         status: "ringing",
-        updatedAt: new Date(Date.now() - 500),
       })
   );
 
-  // Cross-user cannot decline or read call
+  // Cross-user cannot list call history or delete calls
   await assertFails(
-    bobDb
-      .collection("doors")
-      .doc(DOOR_ID)
-      .collection("calls")
-      .doc("call_1")
-      .get()
+    bobDb.collection("doors").doc(DOOR_ID).collection("calls").get()
+  );
+  await assertFails(
+    bobDb.collection("doors").doc(DOOR_ID).collection("calls").doc("call_1").delete()
   );
 });

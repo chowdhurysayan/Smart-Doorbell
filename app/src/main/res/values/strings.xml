@@ -79,5 +79,16 @@
     <string name="notif_channel_messages_name">Visitor Messages</string>
     <string name="notif_channel_messages_desc">Instant sound alerts when a visitor sends a doorbell message.</string>
     <string name="notif_channel_calls_name">Doorbell Calls</string>
-    <string name="notif_channel_calls_desc">High-priority chime alerts when a visitor rings for a live audio call.</string>
+    <string name="notif_channel_calls_desc">High-priority call banner when the app is open.</string>
+    <string name="notif_channel_bg_calls_name">Background Doorbell Calls</string>
+    <string name="notif_channel_bg_calls_desc">Ringing call alerts when the app is closed or running in the background.</string>
+    <string name="notif_channel_monitor_name">Background Doorbell Monitor</string>
+    <string name="notif_channel_monitor_desc">Keeps listening silently for visitor messages and calls when the app is closed.</string>
+
+    <!-- Theme & Background Monitoring -->
+    <string name="action_switch_to_daylight">Switch to Daylight Mode</string>
+    <string name="action_switch_to_night">Switch to Night Mode</string>
+    <string name="background_alerts_title">Background Alerts</string>
+    <string name="background_alerts_subtitle">Keep listening for visitor messages and calls when the app is closed.</string>
+    <string name="background_alerts_battery_tip">Tip: For best reliability, set battery usage to Unrestricted for QR Doorbell in Android Settings.</string>
 </resources>

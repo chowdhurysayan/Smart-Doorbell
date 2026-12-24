@@ -98,13 +98,34 @@ class DoorbellRepository(
             db.collection("doors")
                 .document(cleanDoorId)
                 .collection("messages")
-                .whereEqualTo("ownerId", ownerId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        DoorMessage::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    val parsedWithMeta = snapshot.documents.map { doc ->
+                        val unresolvedServerTs =
+                            doc.get("createdAt", DocumentSnapshot.ServerTimestampBehavior.NONE) == null &&
+                                doc.get("timestamp", DocumentSnapshot.ServerTimestampBehavior.NONE) == null
+                        val isPending = doc.metadata.hasPendingWrites() && unresolvedServerTs
+                        Triple(parseDoorMessage(doc), isPending, doc.id)
+                    }
+                    val maxConfirmedMillis = parsedWithMeta
+                        .filter { !it.second }
+                        .mapNotNull { it.first.createdAt?.toEpochMillis() }
+                        .maxOrNull() ?: 0L
+
+                    parsedWithMeta
+                        .sortedWith(
+                            compareBy<Triple<DoorMessage, Boolean, String>>(
+                                { (msg, isPending, _) ->
+                                    if (isPending) {
+                                        maxOf(System.currentTimeMillis(), maxConfirmedMillis + 1L)
+                                    } else {
+                                        msg.createdAt?.toEpochMillis() ?: 0L
+                                    }
+                                },
+                                { (_, _, id) -> id }
+                            )
+                        )
+                        .map { it.first }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -130,13 +151,11 @@ class DoorbellRepository(
             db.collection("doors")
                 .document(cleanDoorId)
                 .collection("calls")
-                .whereEqualTo("ownerId", ownerId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        DoorCall::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    snapshot.documents
+                        .map { doc -> parseDoorCall(doc) }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -152,6 +171,88 @@ class DoorbellRepository(
         )
     }
 
+    private fun parseDoorMessage(doc: DocumentSnapshot): DoorMessage {
+        val visitorName = doc.getString("visitorName")?.takeIf { it.isNotBlank() } ?: "Visitor"
+        val reason = doc.getString("reason")?.takeIf { it.isNotBlank() } ?: VisitorReason.OTHER.label
+        val text = doc.getString("text") ?: doc.getString("message") ?: ""
+        val sender = doc.getString("sender")?.takeIf { it.isNotBlank() } ?: "visitor"
+        val createdAt = extractTimestamp(doc, "createdAt") ?: extractTimestamp(doc, "timestamp")
+        return DoorMessage(
+            id = doc.id,
+            visitorName = visitorName,
+            reason = reason,
+            text = text,
+            sender = sender,
+            createdAt = createdAt
+        )
+    }
+
+    private fun parseDoorCall(doc: DocumentSnapshot): DoorCall {
+        val visitorName = doc.getString("visitorName")?.takeIf { it.isNotBlank() } ?: "Visitor"
+        val reason = doc.getString("reason")?.takeIf { it.isNotBlank() } ?: VisitorReason.OTHER.label
+        val status = doc.getString("status")?.takeIf { it.isNotBlank() } ?: DoorCall.STATUS_RINGING
+        val createdAt = extractTimestamp(doc, "createdAt")
+        val updatedAt = extractTimestamp(doc, "updatedAt")
+        return DoorCall(
+            id = doc.id,
+            visitorName = visitorName,
+            reason = reason,
+            status = status,
+            createdAt = createdAt,
+            updatedAt = updatedAt
+        )
+    }
+
+    private fun Timestamp.toEpochMillis(): Long =
+        seconds * 1000L + nanoseconds / 1_000_000L
+
+    private fun extractTimestamp(doc: DocumentSnapshot, field: String): Timestamp? {
+        val raw = doc.get(field, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        return when (raw) {
+            is Timestamp -> raw
+            is java.util.Date -> Timestamp(raw)
+            is Number -> {
+                val value = raw.toLong()
+                when {
+                    value <= 0L -> null
+                    value < 10_000_000_000L -> Timestamp(value, 0)
+                    else -> Timestamp(java.util.Date(value))
+                }
+            }
+            is String -> parseIsoTimestamp(raw)
+            else -> null
+        }
+    }
+
+    private fun parseIsoTimestamp(raw: String): Timestamp? {
+        val trimmed = raw.trim()
+        trimmed.toLongOrNull()?.takeIf { it > 0L }?.let { num ->
+            return if (num < 10_000_000_000L) Timestamp(num, 0) else Timestamp(java.util.Date(num))
+        }
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+            "yyyy-MM-dd'T'HH:mm:ssX"
+        )
+        for (pattern in patterns) {
+            try {
+                val fmt = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+                val parsed = fmt.parse(trimmed)
+                if (parsed != null) return Timestamp(parsed)
+            } catch (_: Exception) {
+                // Try next ISO pattern
+            }
+        }
+        return try {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+            fmt.timeZone = java.util.TimeZone.getDefault()
+            fmt.parse(trimmed.take(19))?.let { Timestamp(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun sendOwnerReply(
         doorId: String,
         messageText: String,
@@ -163,7 +264,7 @@ class DoorbellRepository(
         val safeName = ownerDisplayName.trim().ifBlank { "Resident" }.take(80)
         var docPath = "doors/$cleanDoorId/messages"
         return try {
-            val uid = requireUserId()
+            requireUserId()
             require(DoorbellSettings.isValidDoorId(cleanDoorId)) { "Invalid Door ID." }
             require(cleanText.isNotEmpty() && cleanText.length <= 1000) {
                 "Reply must be between 1 and 1000 characters."
@@ -178,11 +279,51 @@ class DoorbellRepository(
             docPath = docRef.path
 
             val payload = mapOf(
-                "ownerId" to uid,
                 "visitorName" to safeName,
                 "reason" to reason.label,
-                "message" to cleanText,
+                "text" to cleanText,
                 "sender" to "owner",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveVisitorMessage(
+        doorId: String,
+        visitorName: String,
+        reason: String,
+        text: String
+    ): Result<Unit> {
+        val cleanDoorId = doorId.trim()
+        val cleanText = text.trim().take(1000)
+        val safeName = visitorName.trim().ifBlank { "Visitor" }.take(80)
+        val safeReason = reason.trim().ifBlank { VisitorReason.OTHER.label }.take(64)
+        var docPath = "doors/$cleanDoorId/messages"
+        return try {
+            requireUserId()
+            require(DoorbellSettings.isValidDoorId(cleanDoorId)) { "Invalid Door ID." }
+            require(cleanText.isNotEmpty()) { "Visitor message cannot be empty." }
+
+            ensureDoorRegistered(cleanDoorId, null).getOrThrow()
+
+            val docRef = db.collection("doors")
+                .document(cleanDoorId)
+                .collection("messages")
+                .document()
+            docPath = docRef.path
+
+            val payload = mapOf(
+                "visitorName" to safeName,
+                "reason" to safeReason,
+                "text" to cleanText,
+                "sender" to "visitor",
                 "createdAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()

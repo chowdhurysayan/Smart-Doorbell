@@ -70,15 +70,18 @@ import org.json.JSONObject
 class IntercomWebViewController {
     private var webView: WebView? = null
     private var isPageLoaded: Boolean = false
+    private var activeDoorId: String? = null
     private val pendingScripts = mutableListOf<String>()
-    private var pendingAudioPermissionRequest: PermissionRequest? = null
 
     fun attach(view: WebView) {
         webView = view
     }
 
-    fun markPageLoaded() {
+    fun markPageLoaded(initialDoorId: String) {
         isPageLoaded = true
+        val safeDoor = sanitizeDoorId(initialDoorId)
+        activeDoorId = safeDoor
+        webView?.evaluateJavascript("initDoorbell('$safeDoor')", null)
         val toRun = pendingScripts.toList()
         pendingScripts.clear()
         toRun.forEach { script ->
@@ -86,51 +89,50 @@ class IntercomWebViewController {
         }
     }
 
-    fun setPendingAudioPermissionRequest(request: PermissionRequest?) {
-        pendingAudioPermissionRequest = request
+    fun onDoorIdUpdated(doorId: String) {
+        val safeDoor = sanitizeDoorId(doorId)
+        if (!isPageLoaded || activeDoorId == safeDoor) return
+        activeDoorId = safeDoor
+        runJs("initDoorbell('$safeDoor', false)")
     }
 
-    fun resolvePendingAudioPermission(granted: Boolean) {
-        val req = pendingAudioPermissionRequest ?: return
-        pendingAudioPermissionRequest = null
-        try {
-            if (granted) {
-                val audioResources = req.resources.filter {
-                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                }.toTypedArray()
-                if (audioResources.isNotEmpty()) {
-                    req.grant(audioResources)
-                } else {
-                    req.deny()
-                }
-            } else {
-                req.deny()
-            }
-        } catch (_: Exception) {
-            // PermissionRequest may already have expired
-        }
+    fun forceReconnect(doorId: String) {
+        val safeDoor = sanitizeDoorId(doorId)
+        activeDoorId = safeDoor
+        runJs("initDoorbell('$safeDoor', true)")
     }
 
-    fun connectPeer(doorId: String) {
-        val safeDoor = doorId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "").ifEmpty { "front-door" }
-        val quoted = JSONObject.quote(safeDoor)
-        runJs("window.connectDoorbellPeer && window.connectDoorbellPeer($quoted);")
+    fun ensureConnected(doorId: String) {
+        if (!isPageLoaded) return
+        val safeDoor = sanitizeDoorId(doorId)
+        activeDoorId = safeDoor
+        runJs("window.ensureConnected && window.ensureConnected('$safeDoor')")
     }
 
-    fun answerIncomingCall() {
-        runJs("window.answerIncomingCall && window.answerIncomingCall();")
+    fun answerCall() {
+        runJs("answerCall()")
     }
 
-    fun declineIncomingCall() {
-        runJs("window.declineIncomingCall && window.declineIncomingCall();")
+    fun endCall() {
+        runJs("endCall('ended')")
     }
 
-    fun hangUpCall() {
-        runJs("window.hangUpCall && window.hangUpCall();")
+    fun declineCall() {
+        runJs("window.declineCall ? window.declineCall() : endCall('declined')")
     }
 
     fun setMuted(muted: Boolean) {
-        runJs("window.setMuted && window.setMuted($muted);")
+        runJs("setMuted($muted)")
+    }
+
+    fun sendOwnerMessage(ownerName: String, text: String) {
+        val safeName = JSONObject.quote(ownerName.trim().ifBlank { "Resident" }.take(80))
+        val safeText = JSONObject.quote(text.trim().take(1000))
+        runJs("window.sendOwnerMessage && window.sendOwnerMessage($safeName, $safeText)")
+    }
+
+    private fun sanitizeDoorId(doorId: String): String {
+        return doorId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "").ifEmpty { "front-door" }
     }
 
     private fun runJs(script: String) {
@@ -143,9 +145,9 @@ class IntercomWebViewController {
     }
 
     fun detachAndDestroy() {
-        pendingAudioPermissionRequest = null
         pendingScripts.clear()
         isPageLoaded = false
+        activeDoorId = null
         webView?.let { view ->
             view.stopLoading()
             view.removeJavascriptInterface("AndroidBridge")
@@ -155,33 +157,49 @@ class IntercomWebViewController {
     }
 }
 
+class DoorbellJsBridge(
+    private val mainHandler: Handler,
+    private val onIncomingCallCallback: (visitorName: String, reason: String) -> Unit,
+    private val onStatusChangedCallback: (status: String) -> Unit,
+    private val onIncomingMessageCallback: (visitorName: String, reason: String, text: String) -> Unit
+) {
+    @JavascriptInterface
+    fun onIncomingCall(visitorName: String, reason: String) {
+        mainHandler.post {
+            onIncomingCallCallback(visitorName, reason)
+        }
+    }
+
+    @JavascriptInterface
+    fun onStatusChanged(status: String) {
+        mainHandler.post {
+            onStatusChangedCallback(status)
+        }
+    }
+
+    @JavascriptInterface
+    fun onIncomingMessage(visitorName: String, reason: String, text: String) {
+        mainHandler.post {
+            onIncomingMessageCallback(visitorName, reason, text)
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PersistentPeerWebView(
     doorId: String,
-    micGranted: Boolean,
     controller: IntercomWebViewController,
-    onPeerStatus: (status: String, detail: String) -> Unit,
-    onIncomingPeerCall: (peerId: String) -> Unit,
-    onRequestMicPermission: () -> Unit,
+    onIncomingCall: (visitorName: String, reason: String) -> Unit,
+    onStatusChanged: (status: String) -> Unit,
+    onIncomingMessage: (visitorName: String, reason: String, text: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-
-    val initialUrl = remember {
-        val safeDoor = doorId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "").ifEmpty { "front-door" }
-        "file:///android_asset/call.html?doorId=${Uri.encode(safeDoor)}"
-    }
+    val latestDoorId = androidx.compose.runtime.rememberUpdatedState(doorId)
 
     LaunchedEffect(doorId) {
-        controller.connectPeer(doorId)
-    }
-
-    LaunchedEffect(micGranted) {
-        if (micGranted) {
-            controller.resolvePendingAudioPermission(granted = true)
-        }
+        controller.onDoorIdUpdated(doorId)
     }
 
     DisposableEffect(controller) {
@@ -193,6 +211,12 @@ fun PersistentPeerWebView(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
+            val bridge = DoorbellJsBridge(
+                mainHandler = mainHandler,
+                onIncomingCallCallback = onIncomingCall,
+                onStatusChangedCallback = onStatusChanged,
+                onIncomingMessageCallback = onIncomingMessage
+            )
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -200,58 +224,25 @@ fun PersistentPeerWebView(
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
 
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onPeerStatus(status: String, detail: String) {
-                            mainHandler.post {
-                                onPeerStatus(status, detail)
-                            }
-                        }
-
-                        @JavascriptInterface
-                        fun onIncomingPeerCall(peerId: String) {
-                            mainHandler.post {
-                                onIncomingPeerCall(peerId)
-                            }
-                        }
-                    },
-                    "AndroidBridge"
-                )
+                addJavascriptInterface(bridge, "AndroidBridge")
 
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
-                        controller.markPageLoaded()
+                        controller.markPageLoaded(latestDoorId.value)
                     }
                 }
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(request: PermissionRequest) {
                         mainHandler.post {
-                            val wantsAudio = request.resources.contains(
-                                PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                            )
-                            if (!wantsAudio) {
-                                request.deny()
-                                return@post
-                            }
-                            val hasMic = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasMic) {
-                                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-                            } else {
-                                controller.setPendingAudioPermissionRequest(request)
-                                onRequestMicPermission()
-                            }
+                            request.grant(request.resources)
                         }
                     }
                 }
 
                 controller.attach(this)
-                loadUrl(initialUrl)
+                loadUrl("file:///android_asset/call.html")
             }
         }
     )

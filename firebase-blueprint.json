@@ -11,7 +11,7 @@
         },
         "doorId": {
           "type": "string",
-          "description": "Unique identifier of the door matching the document ID."
+          "description": "Unique identifier of the door matching the document ID and QR ?door= parameter."
         },
         "label": {
           "type": "string",
@@ -36,25 +36,20 @@
     },
     "DoorMessage": {
       "title": "DoorMessage",
-      "description": "A visitor doorbell message or resident reply under a door.",
+      "description": "A visitor doorbell message or resident reply under doors/{doorId}/messages.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Denormalized Firebase Auth UID of the door owner for zero-lookup list rules."
-        },
         "visitorName": {
           "type": "string",
           "description": "Display name of the visitor or resident sender."
         },
         "reason": {
           "type": "string",
-          "enum": ["Delivery", "Guest", "Service", "Other"],
-          "description": "Visit category selected by the visitor or resident."
+          "description": "Visit category (Delivery, Guest, Service, Other)."
         },
-        "message": {
+        "text": {
           "type": "string",
-          "description": "Body text of the doorbell message or reply."
+          "description": "Message body text matching the GitHub Pages website schema."
         },
         "sender": {
           "type": "string",
@@ -67,47 +62,33 @@
           "description": "Server timestamp (FieldValue.serverTimestamp()) when the message was created."
         }
       },
-      "required": ["ownerId", "visitorName", "reason", "message", "sender", "createdAt"]
+      "required": ["visitorName", "reason", "text", "sender", "createdAt"]
     },
     "DoorCall": {
       "title": "DoorCall",
-      "description": "A real-time incoming audio call signaling record for a door.",
+      "description": "A real-time incoming audio call signaling record under doors/{doorId}/calls.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Denormalized Firebase Auth UID of the door owner for zero-lookup list rules."
-        },
         "visitorName": {
           "type": "string",
           "description": "Display name of the calling visitor."
         },
         "reason": {
           "type": "string",
-          "enum": ["Delivery", "Guest", "Service", "Other"],
-          "description": "Visit category for the incoming call."
+          "description": "Visit category (Delivery, Guest, Service, Other)."
         },
         "status": {
           "type": "string",
           "enum": ["ringing", "answered", "declined", "ended"],
           "description": "Lifecycle status of the audio call."
         },
-        "peerId": {
-          "type": "string",
-          "description": "Optional PeerJS caller ID for WebRTC audio signaling."
-        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp (FieldValue.serverTimestamp()) when the call started ringing."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) when the call status last changed."
         }
       },
-      "required": ["ownerId", "visitorName", "reason", "status", "createdAt", "updatedAt"]
+      "required": ["visitorName", "reason", "status", "createdAt"]
     }
   },
   "firestore": {

@@ -1,7 +1,9 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +23,8 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.QrCode2
@@ -42,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,7 +64,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -71,7 +79,11 @@ import com.example.data.DoorCall
 import com.example.data.DoorbellRepository
 import com.example.data.SettingsDataStore
 import com.example.data.UiState
+import com.example.service.DoorbellMonitorService
+import com.example.util.AppVisibilityTracker
 import com.example.util.DoorbellNotifier
+import com.example.util.DoorbellRingtonePlayer
+import com.example.util.NotificationDeepLink
 import com.example.viewmodel.DoorbellViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -91,7 +103,13 @@ private enum class DoorbellTab(
 }
 
 @Composable
-fun DoorbellApp(auth: FirebaseAuth = Firebase.auth) {
+fun DoorbellApp(
+    isDarkTheme: Boolean = false,
+    onToggleTheme: () -> Unit = {},
+    notificationDeepLink: NotificationDeepLink? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    auth: FirebaseAuth = Firebase.auth
+) {
     val currentUser by auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
@@ -100,14 +118,26 @@ fun DoorbellApp(auth: FirebaseAuth = Firebase.auth) {
         AuthScreen(onAuthSuccess = {})
     } else {
         key(user.uid) {
-            AuthenticatedDoorbellShell(user = user)
+            AuthenticatedDoorbellShell(
+                user = user,
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = onToggleTheme,
+                notificationDeepLink = notificationDeepLink,
+                onDeepLinkConsumed = onDeepLinkConsumed
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
+private fun AuthenticatedDoorbellShell(
+    user: FirebaseUser,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+    notificationDeepLink: NotificationDeepLink?,
+    onDeepLinkConsumed: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -141,9 +171,11 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
     )
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val backgroundAlertsEnabled by viewModel.backgroundAlertsEnabled.collectAsStateWithLifecycle()
     val isDoorSynced by viewModel.isDoorSynced.collectAsStateWithLifecycle()
     val doorSyncError by viewModel.doorSyncError.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
+    val unreadVisitorMessageCount by viewModel.unreadVisitorMessageCount.collectAsStateWithLifecycle()
     val callsState by viewModel.callsState.collectAsStateWithLifecycle()
     val ringingCall by viewModel.activeRingingCall.collectAsStateWithLifecycle()
     val connectedCall by viewModel.activeConnectedCall.collectAsStateWithLifecycle()
@@ -151,9 +183,92 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
     val isSendingReply by viewModel.isSendingReply.collectAsStateWithLifecycle()
     val transientMessage by viewModel.transientMessage.collectAsStateWithLifecycle()
+    val remoteCallEndedSignal by viewModel.remoteCallEndedSignal.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(DoorbellTab.SETUP) }
+    var highlightedMessageId by rememberSaveable { mutableStateOf<String?>(null) }
     val webViewController = remember(user.uid) { IntercomWebViewController() }
+    val ringtonePlayer = remember(context) { DoorbellRingtonePlayer(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
+    LaunchedEffect(remoteCallEndedSignal) {
+        if (remoteCallEndedSignal > 0) {
+            ringtonePlayer.stopRinging()
+            DoorbellNotifier.cancelIncomingCallNotification(context)
+            webViewController.endCall()
+        }
+    }
+
+    val isRinging = ringingCall != null
+    LaunchedEffect(isRinging) {
+        if (isRinging) {
+            ringtonePlayer.startRinging()
+        } else {
+            ringtonePlayer.stopRinging()
+            DoorbellNotifier.cancelIncomingCallNotification(context)
+        }
+    }
+
+    // Configure Android audio routing cleanly for every WebRTC call and reset after call ends
+    LaunchedEffect(connectedCall) {
+        audioManager?.let { am ->
+            try {
+                if (connectedCall != null) {
+                    am.mode = AudioManager.MODE_IN_COMMUNICATION
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = true
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = false
+                    am.mode = AudioManager.MODE_NORMAL
+                }
+            } catch (_: Exception) {
+                // Ignore if device restricts audio mode changes
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, settings.doorId, selectedTab) {
+        AppVisibilityTracker.setActiveTab(selectedTab.routeId)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    AppVisibilityTracker.setForeground(true)
+                    DoorbellNotifier.cancelIncomingCallNotification(context)
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    AppVisibilityTracker.setForeground(true)
+                    webViewController.ensureConnected(settings.doorId)
+                    if (selectedTab == DoorbellTab.MESSAGES) {
+                        DoorbellNotifier.clearMessageNotifications(context)
+                        viewModel.markAllMessagesRead()
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    AppVisibilityTracker.setForeground(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(ringtonePlayer) {
+        onDispose {
+            ringtonePlayer.stopRinging()
+            DoorbellNotifier.cancelIncomingCallNotification(context)
+            try {
+                audioManager?.mode = AudioManager.MODE_NORMAL
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     // Runtime permissions: RECORD_AUDIO + POST_NOTIFICATIONS (Android 13+)
     var micGranted by remember {
@@ -191,8 +306,9 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
         if (deferredCall != null) {
             pendingCallToAnswerAfterMic = null
             if (micNow) {
+                ringtonePlayer.stopRinging()
                 viewModel.answerCall(deferredCall)
-                webViewController.answerIncomingCall()
+                webViewController.answerCall()
             } else {
                 viewModel.showMessage("Microphone permission is required for live audio calls")
             }
@@ -216,6 +332,33 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
         requestAllRuntimePermissions()
     }
 
+    // Keep the silent background Firestore monitor in sync with the active door and toggle
+    LaunchedEffect(backgroundAlertsEnabled, notificationsGranted, settings.doorId) {
+        if (backgroundAlertsEnabled && notificationsGranted) {
+            DoorbellMonitorService.start(context, settings.doorId)
+        } else {
+            DoorbellMonitorService.stop(context)
+        }
+    }
+
+    // Route taps on message or call notifications directly to the right tab and item
+    LaunchedEffect(notificationDeepLink?.eventId) {
+        val link = notificationDeepLink ?: return@LaunchedEffect
+        when (link.targetTab) {
+            DoorbellNotifier.TAB_MESSAGES -> {
+                selectedTab = DoorbellTab.MESSAGES
+                highlightedMessageId = link.messageId
+                DoorbellNotifier.clearMessageNotifications(context)
+                viewModel.markAllMessagesRead()
+            }
+            DoorbellNotifier.TAB_INTERCOM -> {
+                selectedTab = DoorbellTab.INTERCOM
+                DoorbellNotifier.cancelIncomingCallNotification(context)
+            }
+        }
+        onDeepLinkConsumed()
+    }
+
     LaunchedEffect(transientMessage) {
         val msg = transientMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -228,13 +371,24 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
         }
     }
 
-    val visitorMessageCount = (messagesState as? UiState.Success)?.data?.count { !it.isFromOwner } ?: 0
+    val totalMessageCount = (messagesState as? UiState.Success)?.data?.size ?: 0
     val hasActiveCall = ringingCall != null || connectedCall != null
 
+    LaunchedEffect(selectedTab, totalMessageCount) {
+        val viewingMessages = selectedTab == DoorbellTab.MESSAGES
+        AppVisibilityTracker.setActiveTab(selectedTab.routeId)
+        viewModel.setMessagesTabVisible(viewingMessages)
+        if (viewingMessages) {
+            DoorbellNotifier.clearMessageNotifications(context)
+        }
+    }
+
     val handleAnswerCall: (DoorCall) -> Unit = { call ->
+        ringtonePlayer.stopRinging()
+        DoorbellNotifier.cancelIncomingCallNotification(context)
         if (micGranted) {
             viewModel.answerCall(call)
-            webViewController.answerIncomingCall()
+            webViewController.answerCall()
         } else {
             pendingCallToAnswerAfterMic = call
             permissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
@@ -242,12 +396,16 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
     }
 
     val handleDeclineCall: (DoorCall) -> Unit = { call ->
-        webViewController.declineIncomingCall()
+        ringtonePlayer.stopRinging()
+        DoorbellNotifier.cancelIncomingCallNotification(context)
+        webViewController.declineCall()
         viewModel.declineCall(call)
     }
 
     val handleEndCall: (DoorCall) -> Unit = { call ->
-        webViewController.hangUpCall()
+        ringtonePlayer.stopRinging()
+        DoorbellNotifier.cancelIncomingCallNotification(context)
+        webViewController.endCall()
         viewModel.endCall(call)
     }
 
@@ -283,8 +441,21 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                     },
                     actions = {
                         IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier.testTag("theme_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = stringResource(
+                                    if (isDarkTheme) R.string.action_switch_to_daylight else R.string.action_switch_to_night
+                                )
+                            )
+                        }
+                        IconButton(
                             onClick = {
-                                webViewController.hangUpCall()
+                                ringtonePlayer.stopRinging()
+                                webViewController.endCall()
+                                DoorbellMonitorService.stop(context)
                                 signOut(credentialManager, scope)
                             },
                             modifier = Modifier.testTag("sign_out_button")
@@ -313,7 +484,7 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                                     TabIconWithBadge(
                                         tab = tab,
                                         selected = isSelected,
-                                        messageCount = visitorMessageCount,
+                                        messageCount = unreadVisitorMessageCount,
                                         hasActiveCall = hasActiveCall
                                     )
                                 },
@@ -341,7 +512,7 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                                     TabIconWithBadge(
                                         tab = tab,
                                         selected = isSelected,
-                                        messageCount = visitorMessageCount,
+                                        messageCount = unreadVisitorMessageCount,
                                         hasActiveCall = hasActiveCall
                                     )
                                 },
@@ -353,16 +524,13 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    // Persistent PeerJS WebView stays alive across tabs to receive incoming WebRTC calls
+                    // Persistent PeerJS WebView stays alive across tabs to receive incoming WebRTC calls & messages
                     PersistentPeerWebView(
                         doorId = settings.doorId,
-                        micGranted = micGranted,
                         controller = webViewController,
-                        onPeerStatus = viewModel::onPeerStatusChanged,
-                        onIncomingPeerCall = viewModel::onIncomingPeerCall,
-                        onRequestMicPermission = {
-                            permissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                        },
+                        onIncomingCall = viewModel::onWebViewIncomingCall,
+                        onStatusChanged = viewModel::onWebViewStatusChanged,
+                        onIncomingMessage = viewModel::onWebViewIncomingMessage,
                         modifier = Modifier
                             .size(1.dp)
                             .alpha(0f)
@@ -390,6 +558,8 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                                 settings = settings,
                                 isDoorSynced = isDoorSynced,
                                 doorSyncError = doorSyncError,
+                                backgroundAlertsEnabled = backgroundAlertsEnabled,
+                                onToggleBackgroundAlerts = viewModel::setBackgroundAlertsEnabled,
                                 onSaveSettings = viewModel::saveSettings,
                                 onFeedbackMessage = viewModel::showMessage
                             )
@@ -400,9 +570,18 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                                 isSendingReply = isSendingReply,
                                 micGranted = micGranted,
                                 notificationsGranted = notificationsGranted,
+                                highlightedMessageId = highlightedMessageId,
+                                onHighlightConsumed = { highlightedMessageId = null },
                                 onRequestPermissions = requestAllRuntimePermissions,
+                                onRetrySync = viewModel::retryFirestoreSync,
                                 onSendReply = { text, clear ->
-                                    viewModel.sendOwnerReply(text, onSuccess = clear)
+                                    viewModel.sendOwnerReply(text) {
+                                        webViewController.sendOwnerMessage(
+                                            ownerName = user.displayName ?: "Resident",
+                                            text = text
+                                        )
+                                        clear()
+                                    }
                                 },
                                 onDeleteMessage = viewModel::deleteMessage
                             )
@@ -416,7 +595,7 @@ private fun AuthenticatedDoorbellShell(user: FirebaseUser) {
                                     permissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                                 },
                                 onReconnectBridge = {
-                                    webViewController.connectPeer(settings.doorId)
+                                    webViewController.forceReconnect(settings.doorId)
                                 }
                             )
                         }

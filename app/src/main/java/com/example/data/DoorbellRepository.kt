@@ -176,6 +176,7 @@ class DoorbellRepository(
         val reason = doc.getString("reason")?.takeIf { it.isNotBlank() } ?: VisitorReason.OTHER.label
         val text = doc.getString("text") ?: doc.getString("message") ?: ""
         val sender = doc.getString("sender")?.takeIf { it.isNotBlank() } ?: "visitor"
+        val sessionId = doc.getString("sessionId")?.takeIf { it.isNotBlank() }
         val createdAt = extractTimestamp(doc, "createdAt") ?: extractTimestamp(doc, "timestamp")
         return DoorMessage(
             id = doc.id,
@@ -183,6 +184,7 @@ class DoorbellRepository(
             reason = reason,
             text = text,
             sender = sender,
+            sessionId = sessionId,
             createdAt = createdAt
         )
     }
@@ -257,11 +259,13 @@ class DoorbellRepository(
         doorId: String,
         messageText: String,
         ownerDisplayName: String,
-        reason: VisitorReason = VisitorReason.OTHER
+        reason: VisitorReason = VisitorReason.OTHER,
+        sessionId: String? = null
     ): Result<Unit> {
         val cleanDoorId = doorId.trim()
         val cleanText = messageText.trim()
         val safeName = ownerDisplayName.trim().ifBlank { "Resident" }.take(80)
+        val cleanSessionId = sessionId?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
         var docPath = "doors/$cleanDoorId/messages"
         return try {
             requireUserId()
@@ -278,13 +282,16 @@ class DoorbellRepository(
                 .document()
             docPath = docRef.path
 
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "visitorName" to safeName,
                 "reason" to reason.label,
                 "text" to cleanText,
                 "sender" to "owner",
                 "createdAt" to FieldValue.serverTimestamp()
             )
+            if (cleanSessionId != null) {
+                payload["sessionId"] = cleanSessionId
+            }
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

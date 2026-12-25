@@ -90,5 +90,10 @@
     <string name="action_switch_to_night">Switch to Night Mode</string>
     <string name="background_alerts_title">Background Alerts</string>
     <string name="background_alerts_subtitle">Keep listening for visitor messages and calls when the app is closed.</string>
+    <string name="background_alerts_status_on">Status: Listening in background</string>
+    <string name="background_alerts_status_off">Status: Paused while app is closed</string>
     <string name="background_alerts_battery_tip">Tip: For best reliability, set battery usage to Unrestricted for QR Doorbell in Android Settings.</string>
+    <string name="notif_monitor_expanded_text">Listening for visitors at %1$s. You can keep it running quietly without this notification or stop the service until you turn it back on in the app.</string>
+    <string name="notif_action_keep_background">Keep in Background</string>
+    <string name="notif_action_stop_service">Stop Service</string>
 </resources>

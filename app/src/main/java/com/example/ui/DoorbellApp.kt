@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -59,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -409,6 +412,9 @@ private fun AuthenticatedDoorbellShell(
         viewModel.endCall(call)
     }
 
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
@@ -473,7 +479,7 @@ private fun AuthenticatedDoorbellShell(
                 )
             },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isImeVisible) {
                     NavigationBar {
                         DoorbellTab.entries.forEach { tab ->
                             val isSelected = selectedTab == tab
@@ -500,6 +506,7 @@ private fun AuthenticatedDoorbellShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavRail) {
                     NavigationRail(modifier = Modifier.fillMaxHeight()) {
@@ -571,6 +578,7 @@ private fun AuthenticatedDoorbellShell(
                                 micGranted = micGranted,
                                 notificationsGranted = notificationsGranted,
                                 highlightedMessageId = highlightedMessageId,
+                                isKeyboardOpen = isImeVisible,
                                 onHighlightConsumed = { highlightedMessageId = null },
                                 onRequestPermissions = requestAllRuntimePermissions,
                                 onRetrySync = viewModel::retryFirestoreSync,

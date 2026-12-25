@@ -68,6 +68,7 @@ service cloud.firestore {
              hasValidMessageBody(data) &&
              (!('sender' in data) || (data.sender is string && data.sender in ['visitor', 'owner'])) &&
              (!('doorId' in data) || (data.doorId is string && data.doorId.size() >= 1 && data.doorId.size() <= 64)) &&
+             (!('sessionId' in data) || data.sessionId == null || (data.sessionId is string && data.sessionId.size() <= 128)) &&
              (('createdAt' in data && isValidVisitorTimestamp(data.createdAt)) ||
               ('timestamp' in data && isValidVisitorTimestamp(data.timestamp)));
     }
@@ -119,7 +120,7 @@ service cloud.firestore {
         // QR visitors can post validated visitor messages (never sender == 'owner') on an existing door.
         allow create: if isValidId(doorId) &&
                          isValidId(messageId) &&
-                         incoming().keys().hasOnly(['visitorName', 'reason', 'text', 'message', 'sender', 'createdAt', 'timestamp', 'doorId']) &&
+                         incoming().keys().hasOnly(['visitorName', 'reason', 'text', 'message', 'sender', 'createdAt', 'timestamp', 'doorId', 'sessionId']) &&
                          isValidDoorMessage(incoming()) &&
                          (
                            (isSignedIn() && ownsDoor(doorId)) ||

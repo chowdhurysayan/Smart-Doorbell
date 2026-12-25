@@ -41,17 +41,36 @@ class DoorbellMonitorService : Service() {
     private val seenMessageIds = mutableSetOf<String>()
     private var initialCallsLoaded = false
     private val seenRingingCallIds = mutableSetOf<String>()
+    private var isNotificationHiddenByUser = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                isNotificationHiddenByUser = false
+                detachListeners()
+                removeMonitorNotification()
+                // Persist OFF so background listening stays stopped until re-enabled in the app
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        SettingsDataStore(applicationContext).setBackgroundAlertsEnabled(false)
+                    } finally {
+                        stopSelf(startId)
+                    }
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_KEEP_RUNNING_HIDDEN -> {
+                isNotificationHiddenByUser = true
+                removeMonitorNotification()
+                return START_STICKY
+            }
         }
 
         val user = Firebase.auth.currentUser
         if (user == null) {
+            removeMonitorNotification()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -67,11 +86,13 @@ class DoorbellMonitorService : Service() {
             val dataStore = SettingsDataStore(applicationContext)
             val enabled = dataStore.backgroundAlertsEnabledFlow.first()
             if (!enabled) {
+                removeMonitorNotification()
                 stopSelf()
                 return@launch
             }
             val resolvedDoorId = explicitDoorId ?: dataStore.settingsFlow.first().doorId
             if (!DoorbellSettings.isValidDoorId(resolvedDoorId)) {
+                removeMonitorNotification()
                 stopSelf()
                 return@launch
             }
@@ -79,6 +100,20 @@ class DoorbellMonitorService : Service() {
         }
 
         return START_STICKY
+    }
+
+    private fun removeMonitorNotification() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {
+            // Ignored
+        }
+        DoorbellNotifier.cancelMonitorNotification(applicationContext)
     }
 
     private fun startAsForeground(doorId: String) {
@@ -109,7 +144,9 @@ class DoorbellMonitorService : Service() {
         initialCallsLoaded = false
         seenRingingCallIds.clear()
 
-        startAsForeground(doorId)
+        if (!isNotificationHiddenByUser) {
+            startAsForeground(doorId)
+        }
 
         val dbId = getString(R.string.firestore_database_id)
         val db = FirebaseFirestore.getInstance(dbId)
@@ -205,6 +242,7 @@ class DoorbellMonitorService : Service() {
         private const val TAG = "DoorbellMonitorSvc"
         const val EXTRA_DOOR_ID = "extra_door_id"
         const val ACTION_STOP = "com.example.action.STOP_MONITOR"
+        const val ACTION_KEEP_RUNNING_HIDDEN = "com.example.action.KEEP_RUNNING_HIDDEN"
 
         fun start(context: Context, doorId: String) {
             if (!DoorbellNotifier.canPostNotifications(context)) return

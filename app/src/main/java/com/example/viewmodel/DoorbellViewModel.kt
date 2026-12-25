@@ -357,13 +357,17 @@ class DoorbellViewModel(
         val trimmed = messageText.trim()
         if (trimmed.isEmpty() || _isSendingReply.value) return
         val doorId = settings.value.doorId
+        val latestVisitorSessionId = (messagesState.value as? UiState.Success)?.data
+            ?.lastOrNull { !it.isFromOwner && !it.sessionId.isNullOrBlank() }
+            ?.sessionId
         viewModelScope.launch {
             _isSendingReply.value = true
             val result = repository.sendOwnerReply(
                 doorId = doorId,
                 messageText = trimmed,
                 ownerDisplayName = ownerDisplayName,
-                reason = VisitorReason.OTHER
+                reason = VisitorReason.OTHER,
+                sessionId = latestVisitorSessionId
             )
             _isSendingReply.value = false
             result.fold(

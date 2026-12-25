@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,6 +77,7 @@ fun MessagesAlertsTab(
     micGranted: Boolean,
     notificationsGranted: Boolean,
     highlightedMessageId: String? = null,
+    isKeyboardOpen: Boolean = false,
     onHighlightConsumed: () -> Unit = {},
     onRequestPermissions: () -> Unit,
     onRetrySync: () -> Unit,
@@ -109,6 +109,12 @@ fun MessagesAlertsTab(
         }
     }
 
+    LaunchedEffect(isKeyboardOpen) {
+        if (isKeyboardOpen && messageList.isNotEmpty()) {
+            listState.animateScrollToItem(messageList.lastIndex)
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -117,7 +123,6 @@ fun MessagesAlertsTab(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxSize()
-                .imePadding()
         ) {
             // Header + Live Door Pill
             Row(

@@ -41,6 +41,7 @@ data class DoorMessage(
     val reason: String = VisitorReason.OTHER.label,
     val text: String = "",
     val sender: String = "visitor",
+    val sessionId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     @get:Exclude

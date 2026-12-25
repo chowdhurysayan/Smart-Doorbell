@@ -172,7 +172,7 @@ const db = getFirestore(app, "${cfg.databaseId}");
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
-      getFirestore, collection, addDoc, doc, onSnapshot, query, orderBy, updateDoc, serverTimestamp
+      getFirestore, collection, addDoc, doc, onSnapshot, query, where, updateDoc, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
     const params = new URLSearchParams(window.location.search);
@@ -237,26 +237,32 @@ const db = getFirestore(app, "${cfg.databaseId}");
         : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     }
 
-    // Session-only chat: hide messages from previous visits so visitors only see this session
-    let baselineMessageIds = null;
-    const sessionMessageIds = new Set();
-
-    // Real-time two-way messages listener sorted chronologically with visible timestamps
-    onSnapshot(collection(db, "doors", doorId, "messages"), (snap) => {
-      if (baselineMessageIds === null) {
-        baselineMessageIds = new Set(snap.docs.map((d) => d.id));
-        messagesList.innerHTML = '<div class="sub">Send a message to start chatting with the resident.</div>';
-        return;
+    // Strict session-only chat: every QR scan / page open gets a brand new in-memory sessionId
+    // (never saved to localStorage/sessionStorage) so previous or concurrent visitors' chats are never shown.
+    function createSessionId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return "sess_" + window.crypto.randomUUID().replace(/-/g, "");
       }
+      return "sess_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 12);
+    }
+    const sessionId = createSessionId();
 
+    const sessionMessagesQuery = query(
+      collection(db, "doors", doorId, "messages"),
+      where("sessionId", "==", sessionId)
+    );
+
+    // Real-time two-way messages listener scoped strictly to this visitor session
+    onSnapshot(sessionMessagesQuery, (snap) => {
       const items = snap.docs
-        .filter((d) => sessionMessageIds.has(d.id) || !baselineMessageIds.has(d.id))
         .map((d) => {
           const m = d.data();
+          if (m.sessionId !== sessionId) return null;
           const ms = extractMillis(m.createdAt || m.timestamp);
           const pending = d.metadata && d.metadata.hasPendingWrites && ms === null;
           return { id: d.id, data: m, ms, pending };
-        });
+        })
+        .filter(Boolean);
 
       if (items.length === 0) {
         messagesList.innerHTML = '<div class="sub">Send a message to start chatting with the resident.</div>';
@@ -290,14 +296,14 @@ const db = getFirestore(app, "${cfg.databaseId}");
       sendBtn.disabled = true;
       msgStatus.textContent = "Sending message...";
       try {
-        const docRef = await addDoc(collection(db, "doors", doorId, "messages"), {
+        await addDoc(collection(db, "doors", doorId, "messages"), {
           visitorName: getVisitorName(),
           reason: getReason(),
           text: text,
           sender: "visitor",
+          sessionId: sessionId,
           createdAt: serverTimestamp()
         });
-        sessionMessageIds.add(docRef.id);
         textEl.value = "";
         msgStatus.textContent = "Message sent!";
       } catch (err) {

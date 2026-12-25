@@ -18,6 +18,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.DoorCall
 import com.example.data.DoorMessage
+import com.example.service.DoorbellMonitorService
 
 object DoorbellNotifier {
 
@@ -136,15 +137,56 @@ object DoorbellNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val keepRunningIntent = Intent(context, DoorbellMonitorService::class.java).apply {
+            action = DoorbellMonitorService.ACTION_KEEP_RUNNING_HIDDEN
+        }
+        val keepRunningPendingIntent = PendingIntent.getService(
+            context,
+            MONITOR_NOTIFICATION_ID + 1,
+            keepRunningIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopServiceIntent = Intent(context, DoorbellMonitorService::class.java).apply {
+            action = DoorbellMonitorService.ACTION_STOP
+        }
+        val stopServicePendingIntent = PendingIntent.getService(
+            context,
+            MONITOR_NOTIFICATION_ID + 2,
+            stopServiceIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val expandedText = context.getString(R.string.notif_monitor_expanded_text, doorId)
+
         return NotificationCompat.Builder(context, CHANNEL_MONITOR)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText("Listening for visitors at $doorId")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pendingIntent)
+            .addAction(
+                0,
+                context.getString(R.string.notif_action_keep_background),
+                keepRunningPendingIntent
+            )
+            .addAction(
+                0,
+                context.getString(R.string.notif_action_stop_service),
+                stopServicePendingIntent
+            )
             .build()
+    }
+
+    fun cancelMonitorNotification(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(MONITOR_NOTIFICATION_ID)
+        } catch (_: Exception) {
+            // Ignored
+        }
     }
 
     fun notifyVisitorMessage(context: Context, doorId: String, message: DoorMessage) {
